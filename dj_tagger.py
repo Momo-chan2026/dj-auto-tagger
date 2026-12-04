@@ -107,7 +107,7 @@ def append_new_hashtags(db_rows: list[dict], new_tags: list[dict]) -> int:
     return len(added)
 
 
-def build_system_prompt(db_rows: list[dict], artist_dict: list[tuple[str, str]] | None = None) -> str:
+def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
     tag_lines = "\n".join(
         f"     - {r['hashtag']}: {r['description']}" for r in db_rows
     ) or "     - #Nu-Funk, #NeoSoul, #DancePop, #Soul, #UKGarage, #Drill, #Sensual, #Nu-Disco, #NJS"

@@ -331,7 +331,7 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
         }
     }
     candidates = [model] + [
-        m for m in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        m for m in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
         if m != model
     ]
 
@@ -355,8 +355,8 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
                 err_body = e.read().decode("utf-8", errors="replace")
                 last_err = f"Gemini API HTTP {e.code} ({m}): {err_body}"
                 if e.code in (429, 500, 503):
-                    wait_s = 4 * (attempt + 1)
-                    print(f"  [混雑/待機] {m} が混み合っているため {wait_s}秒後に再試行します...")
+                    wait_s = 5 * (attempt + 1)
+                    print(f"  [混雑/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
                     time.sleep(wait_s)
                     continue
                 if e.code in (400, 404):
@@ -370,9 +370,9 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
 def main():
     parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
-    parser.add_argument("--batch-size", type=int, default=12, help="1回のAPI送信曲数 (既定: 12)")
+    parser.add_argument("--batch-size", type=int, default=6, help="1回のAPI送信曲数 (既定: 6)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
-    parser.add_argument("--model", default="gemini-3.5-flash-lite", help="Geminiモデル名")
+    parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     args = parser.parse_args()
 

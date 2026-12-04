@@ -15,6 +15,7 @@ import csv
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -140,7 +141,7 @@ def build_system_prompt(db_rows: list[dict]) -> str:
     "genre": "許可リストから1つ",
     "year": "2024",
     "grouping": "#Tag1, #Tag2",
-    "comment": "Original Artist - Sample Track, ☀️",
+    "comment": "☀️, ✂️",
     "new_hashtags": []
   }}
 ]
@@ -358,6 +359,12 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
                 if e.code in (400, 404):
                     break
                 raise RuntimeError(last_err)
+            except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
+                last_err = f"通信タイムアウト/エラー ({m}): {e}"
+                wait_s = 3 * (attempt + 1)
+                print(f"  [タイムアウト/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
+                time.sleep(wait_s)
+                continue
         print(f"  [モデル切替] {m} から別モデルへ切り替えます...")
 
     raise RuntimeError(last_err or "Gemini API の呼び出しに失敗しました")
@@ -366,7 +373,7 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
 def main():
     parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
-    parser.add_argument("--batch-size", type=int, default=12, help="1回のAPI送信曲数 (既定: 12)")
+    parser.add_argument("--batch-size", type=int, default=8, help="1回のAPI送信曲数 (既定: 8)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")

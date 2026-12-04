@@ -101,7 +101,14 @@ def build_system_prompt(db_rows: list[dict]) -> str:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
    - 洋楽ポップス・Top40系の楽曲は「Pop」ではなく必ず「Main Stream」にしてください。
-   - 曲名やファイル名に `(House Edit)`, `(Reggaeton Remix)`, `(Afrobeats Bootleg)`, `Transition` のようなジャンル・用途を示す語が含まれている場合は、そのジャンルを許可リストから優先して選んでください。
+   - **日本のアーティストの特別ルール**:
+     - 子供向けの曲（`Kids`）以外は、必ず **`J Rap`** または **`J-Pop`** のどちらかに分類してください（他の洋楽ジャンルには入れない）。
+     - **J Rap**: 日本語のヒップホップ・R&B・レゲエが対象。
+       - 日本語R&B（例: 清水翔太など）の場合は `genre` を `J Rap` にし、`grouping` に `#Jap-R&B` を必ず入れる。
+       - 日本語レゲエの場合は `genre` を `J Rap` にし、`grouping` に `#Jap-Reggae` を必ず入れる。
+     - **J-Pop**: `Kids` でも `J Rap` でもない日本のアーティスト曲。
+       - 日本語シティポップの場合は `genre` を `J-Pop` にし、`grouping` に `#CityPop` を必ず入れる。
+   - 曲名やファイル名に `(House Edit)`, `(Reggaeton Remix)`, `(Afrobeats Bootleg)`, `Transition` のようなジャンル・用途を示す語が含まれている場合は、そのジャンルを許可リストから優先して選んでください（日本のアーティスト特例より優先してOK）。
 3. year:
    - その曲（原曲）のリリース年を西暦4桁の文字列（例: "2024"）で返してください。分からない場合は空文字 "" にしてください。
 4. grouping:

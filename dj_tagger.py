@@ -122,7 +122,7 @@ def build_system_prompt(db_rows: list[dict]) -> str:
    - 分からなければ空文字 "" にしてください。
 4. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
-   - ① サンプリング元ネタは「誰が聴いても明らかな有名サンプリング・カバー」と100%確信できる曲のみ「アーティスト名 - 曲目」形式で記載（例: Chic - Good Times）。少しでも曖昧・不明・元ネタなしなら必ず省略。
+   - ① サンプリング元ネタは、必ず Google検索（特に WhoSampled や Wikipedia 等の信頼できる情報源）で明確なサンプリング・カバーの根拠が確認できた曲のみ「アーティスト名 - 曲目」形式で記載（例: Chic - Good Times）。検索で裏付けが取れない場合や、曲名が同じだけの別曲は絶対に記載しないでください。
    - ② 雰囲気絵文字を当てはまるものだけ記載:
      🌱 (若者曲・トレンド系)
      🍑 (TwerkやPerreoなどお尻振る系・セクシー系)
@@ -304,14 +304,30 @@ def write_audio_meta(path: Path, artist_en: str, genre: str, year: str, grouping
         audio.save()
 
 
+def extract_json_array(text: str) -> list[dict]:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.DOTALL).strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\[.*\]", cleaned, flags=re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
 def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict]) -> list[dict]:
     user_payload = json.dumps(items, ensure_ascii=False, indent=2)
+    prompt_text = (
+        "以下の楽曲リストを解析して、JSON配列のみを返してください（説明文や前置きは不要）。"
+        "サンプリング元ネタは必ずGoogle検索（WhoSampled等を優先）で裏付けが取れたものだけ記載してください:\n"
+        f"{user_payload}"
+    )
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"parts": [{"text": f"以下の楽曲リストを解析してJSON配列で返してください:\n{user_payload}"}]}],
+        "contents": [{"parts": [{"text": prompt_text}]}],
+        "tools": [{"google_search": {}}],
         "generationConfig": {
-            "temperature": 0.2,
-            "responseMimeType": "application/json"
+            "temperature": 0.1
         }
     }
     candidates = [model] + [
@@ -330,11 +346,11 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=60) as resp:
+                with urllib.request.urlopen(req, timeout=90) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
-                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                text = re.sub(r"^```json\s*|\s*```$", "", text, flags=re.DOTALL).strip()
-                return json.loads(text)
+                parts = data["candidates"][0]["content"]["parts"]
+                text = "".join(p.get("text", "") for p in parts).strip()
+                return extract_json_array(text)
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="replace")
                 last_err = f"Gemini API HTTP {e.code} ({m}): {err_body}"
@@ -343,7 +359,7 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
                     print(f"  [混雑/待機] {m} が混み合っているため {wait_s}秒後に再試行します...")
                     time.sleep(wait_s)
                     continue
-                if e.code == 404:
+                if e.code in (400, 404):
                     break
                 raise RuntimeError(last_err)
         print(f"  [モデル切替] {m} から別モデルへ切り替えます...")

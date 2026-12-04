@@ -1,16 +1,16 @@
 hashtag,description,example_genres
-#Nu-Funk,モダンな英語圏ファンク（ブラックミュージック系）を取り入れたグルーヴィーなダンス／ポップス曲（ブラジルのバイレファンキ＝Funkiジャンルには絶対付けない）,Main Stream / Dance / R & B
-#NeoSoul,ジャズやR&Bをベースにした温かみのあるソウルフルで大人っぽい曲,R & B
-#DancePop,アップテンポでキャッチー、フロアでも歌って踊れるポップチューン,Main Stream / Dance
-#Soul,王道ソウル〜クラシックなソウルテイストのある歌モノ,R & B / Main Stream
-#UKGarage,跳ねるような2ステップ・シャッフルビートが特徴のUK発ダンスサウンド,House / Dance
-#Drill,重低音と細かく刻むハイハットが特徴のダークで攻撃的なヒップホップ,Hip Hop / J Rap
-#Sensual,センシュアル・バチャータ（Bachataジャンル専用。他ジャンルには絶対付けない）,Bachata
-#Nu-Disco,70〜80年代ディスコを現代風にアップデートしたおしゃれな4つ打ち,Disco / House / Dance
-#NJS,ニュージャックスウィング（80s末〜90s初頭の跳ねるR&Bビート）,R & B / Hip Hop
-#Indie,インディーポップ／ロック寄りのおしゃれで個性的なラウンジ向きサウンド,Main Stream / Rock
-#WestCoast,ウェストコースト（西海岸）特有のGファンク〜爽やか・バウンシーなHip Hop,Hip Hop
-#EastCoast,イーストコースト（NYなど東海岸）のブーンバップ系やハードなHip Hop,Hip Hop
 #Atlanta,アトランタ発のトラップ／バウンス系など南部クラブで定番のHip Hop,Hip Hop
+#DancePop,アップテンポでキャッチー、フロアでも歌って踊れるポップチューン,Main Stream / Dance
+#Drill,重低音と細かく刻むハイハットが特徴のダークで攻撃的なヒップホップ,Hip Hop / J Rap
+#EastCoast,イーストコースト（NYなど東海岸）のブーンバップ系やハードなHip Hop,Hip Hop
+#Indie,インディーポップ／ロック寄りのおしゃれで個性的なラウンジ向きサウンド,Main Stream / Rock
+#NeoSoul,ジャズやR&Bをベースにした温かみのあるソウルフルで大人っぽい曲,R & B
+#NJS,ニュージャックスウィング（80s末〜90s初頭の跳ねるR&Bビート）,R & B / Hip Hop
+#Nu-Disco,70〜80年代ディスコを現代風にアップデートしたおしゃれな4つ打ち,Disco / House / Dance
+#Nu-Funk,モダンな英語圏ファンク（ブラックミュージック系）を取り入れたグルーヴィーなダンス／ポップス曲（ブラジルのバイレファンキ＝Funkiジャンルには絶対付けない）,Main Stream / Dance / R & B
+#Sensual,センシュアル・バチャータ（Bachataジャンル専用。他ジャンルには絶対付けない）,Bachata
+#Soul,王道ソウル〜クラシックなソウルテイストのある歌モノ,R & B / Main Stream
 #South,アメリカ南部（サウス）特有の重低音・クランク／トラップ系Hip Hop,Hip Hop
 #UK,イギリス（UK）シーン発のグライム／アフロスウィング／UKラップ系,Hip Hop / Afrobeats
+#UKGarage,跳ねるような2ステップ・シャッフルビートが特徴のUK発ダンスサウンド,House / Dance
+#WestCoast,ウェストコースト（西海岸）特有のGファンク〜爽やか・バウンシーなHip Hop,Hip Hop

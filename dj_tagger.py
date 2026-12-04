@@ -79,12 +79,11 @@ def append_new_hashtags(db_rows: list[dict], new_tags: list[dict]) -> int:
         added.append(row)
     if not added:
         return 0
-    file_exists = HASHTAGS_DB_PATH.exists()
-    with HASHTAGS_DB_PATH.open("a", encoding="utf-8-sig", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["hashtag", "description", "example_genres"])
-        if not file_exists:
-            writer.writeheader()
-        writer.writerows(added)
+    db_rows.sort(key=lambda r: r["hashtag"].lstrip("#").lower())
+    with HASHTAGS_DB_PATH.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["hashtag", "description", "example_genres"], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(db_rows)
     return len(added)
 
 

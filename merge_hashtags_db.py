@@ -43,7 +43,7 @@ def main() -> int:
 
     known = {r["hashtag"].lower() for r in target}
     added = [r for r in backup if r["hashtag"].lower() not in known]
-    merged = target + added
+    merged = sorted(target + added, key=lambda r: r["hashtag"].lstrip("#").lower())
 
     with Path(target_path).open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS, lineterminator="\n")

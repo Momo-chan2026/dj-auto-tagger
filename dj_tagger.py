@@ -122,8 +122,8 @@ def build_system_prompt(db_rows: list[dict]) -> str:
    - 分からなければ空文字 "" にしてください。
 4. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
-   - ① サンプリング元ネタは、必ず Google検索（特に WhoSampled や Wikipedia 等の信頼できる情報源）で明確なサンプリング・カバーの根拠が確認できた曲のみ「アーティスト名 - 曲目」形式で記載（例: Chic - Good Times）。検索で裏付けが取れない場合や、曲名が同じだけの別曲は絶対に記載しないでください。
-   - ② 雰囲気絵文字を当てはまるものだけ記載:
+   - ※サンプリング元ネタの自動記載は誤判定防止のため行いません（元ネタは書かないでください）。
+   - 雰囲気絵文字を当てはまるものだけ記載:
      🌱 (若者曲・トレンド系)
      🍑 (TwerkやPerreoなどお尻振る系・セクシー系)
      ✂️ (イントロ印象的 / カットイン向き)
@@ -317,17 +317,13 @@ def extract_json_array(text: str) -> list[dict]:
 
 def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict]) -> list[dict]:
     user_payload = json.dumps(items, ensure_ascii=False, indent=2)
-    prompt_text = (
-        "以下の楽曲リストを解析して、JSON配列のみを返してください（説明文や前置きは不要）。"
-        "サンプリング元ネタは必ずGoogle検索（WhoSampled等を優先）で裏付けが取れたものだけ記載してください:\n"
-        f"{user_payload}"
-    )
+    prompt_text = f"以下の楽曲リストを解析してJSON配列のみを返してください:\n{user_payload}"
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": prompt_text}]}],
-        "tools": [{"google_search": {}}],
         "generationConfig": {
-            "temperature": 0.1
+            "temperature": 0.15,
+            "responseMimeType": "application/json"
         }
     }
     candidates = [model] + [
@@ -370,7 +366,7 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
 def main():
     parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
-    parser.add_argument("--batch-size", type=int, default=6, help="1回のAPI送信曲数 (既定: 6)")
+    parser.add_argument("--batch-size", type=int, default=12, help="1回のAPI送信曲数 (既定: 12)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")

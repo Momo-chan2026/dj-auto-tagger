@@ -449,7 +449,7 @@ def main():
             if isinstance(r.get("new_hashtags"), list):
                 batch_new_tags.extend(r["new_hashtags"])
 
-            print(f"  ✓ {fpath.name}")
+            print(f"  [{len(log_rows) + 1}] ✓ {fpath.name}")
             print(f"    Artist : {meta['artist']} -> {new_artist}")
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
             print(f"    Group  : {merged_group}")
@@ -483,15 +483,36 @@ def main():
 
     if args.review and planned_writes:
         print("\n=== テスト結果の確認 ===")
-        print("上の結果（または tag_log.csv）を確認してください。")
+        print("・このまま全部反映する → y + Enter")
+        print("・一部の曲をスキップして残りを反映する → スキップしたい番号を入力（例: 3 または 3, 7）")
+        print("・今回は反映せず終了する → n または Enter のみ")
         try:
-            ans = input("このまま音楽ファイルに本番反映（書き換え）しますか？ [y/N] ").strip().lower()
+            ans = input("入力してください: ").strip()
         except EOFError:
             ans = ""
-        if ans == "y":
-            for fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment in planned_writes:
+
+        ans_lower = ans.lower()
+        skip_indices = set()
+        should_apply = False
+        if ans_lower == "y":
+            should_apply = True
+        elif ans_lower in ("", "n"):
+            should_apply = False
+        else:
+            nums = re.findall(r"\d+", ans)
+            if nums:
+                skip_indices = {int(n) for n in nums if 1 <= int(n) <= len(planned_writes)}
+                should_apply = True
+
+        if should_apply:
+            applied_count = 0
+            for idx, (fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment) in enumerate(planned_writes, start=1):
+                if idx in skip_indices:
+                    print(f"  [スキップ] [{idx}] {fpath.name}")
+                    continue
                 write_audio_meta(fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment)
-            print(f"\n✅ 全{len(planned_writes)}曲の本番反映が完了しました！このまま iTunes に入れられます。")
+                applied_count += 1
+            print(f"\n✅ {applied_count}曲の本番反映が完了しました！（スキップ: {len(skip_indices)}曲）そのまま iTunes に入れられます。")
         else:
             print("\n今回はファイルを書き換えずに終了しました（tag_log.csv は残っています）。")
 

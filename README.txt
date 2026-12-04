@@ -15,13 +15,18 @@
    ※全曲の変換結果は同じフォルダの「tag_log.csv」にも保存されます。
 
 ■ GitHubで自動更新する場合（初回だけ・ファイル置き換え不要になります）
-1. 「ターミナル」を開き、下の2行を1行ずつコピペして Enter
-     cd ~/Desktop
-     git clone https://github.com/Momo-chan2026/dj-auto-tagger.git
-   （「git」が無いと言われたら、お知らせください。先に入れる方法をご案内します）
-2. デスクトップにできた「dj-auto-tagger」フォルダで「1_install_tools.command」を実行し、
+1. GitHubから「dj-auto-tagger」フォルダを取得する（このリポジトリは非公開なのでサインインが必要です）
+   ・いちばんラクなのは「GitHub Desktop」（https://desktop.github.com）を入れて、
+     サインイン → File → Clone repository → Momo-chan2026/dj-auto-tagger を選ぶ
+   ・ターミナルに慣れている場合は、gh（GitHub CLI）を入れて gh auth login のあと
+       cd ~/Desktop
+       gh repo clone Momo-chan2026/dj-auto-tagger
+2. 取得した「dj-auto-tagger」フォルダで「1_install_tools.command」を実行し、
    自動でできた「gemini_api_key.txt」にAPIキーを貼り付けて保存
+   ※前のフォルダにAPIキーや、自動追加されたハッシュタグ（hashtags_db.csv）がある場合は、
+     新しいフォルダにコピーしておくと引き継がれます（次回実行時に、消えずに統合されます）
 3. 以降は「2_run_tagger.command」を開くたびに、最新版を自動で取り込みます
    ※オフラインのときは、今あるバージョンのまま普通に動きます
    ※このMacで自動追加されたハッシュタグは、更新時に消えずに引き継がれます
    ※APIキーと tag_log.csv はGitHubには送られません（.gitignore で除外）
+   ※フォルダはそのままの場所で使ってください（名前を変えたり中身を別フォルダに移すと自動更新が止まります）

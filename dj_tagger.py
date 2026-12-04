@@ -465,10 +465,10 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict],
 def main():
     parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
-    parser.add_argument("--batch-size", type=int, default=0, help="1回のAPI送信曲数 (既定: 音声あり4 / 音声なし8)")
+    parser.add_argument("--batch-size", type=int, default=8, help="1回のAPI送信曲数 (既定: 8)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
-    parser.add_argument("--no-audio", action="store_true", help="音声試聴をせず曲名・アーティスト名のみで高速解析する")
+    parser.add_argument("--no-audio", action="store_true", help="音声試聴によるLatin Trap再確認をスキップする")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
     args = parser.parse_args()
@@ -499,21 +499,19 @@ def main():
     artist_exact_map = {src.lower(): dst for src, dst in artist_dict}
     ffmpeg_exe = None if args.no_audio else get_ffmpeg_exe()
     audio_enabled = bool(ffmpeg_exe)
-    batch_size = args.batch_size if args.batch_size > 0 else (4 if audio_enabled else 8)
-    audio_label = "ON (サビ付近30秒を試聴)" if audio_enabled else "OFF (テキスト情報のみ)"
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 音声判定: {audio_label}")
+    batch_size = args.batch_size
+    audio_label = "ON (Latin Trapのみ30秒試聴で再確認)" if audio_enabled else "OFF (テキスト情報のみ)"
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label}")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
         print("※ テスト解析 → 確認 → 本番反映モード（まずは書き換えなしで解析します）")
 
-    log_rows = []
-    planned_writes = []
+    entries = []
     for start in range(0, len(files), batch_size):
         batch_files = files[start:start + batch_size]
         batch_input = []
         metas = []
-        audio_clips = []
         for idx, fpath in enumerate(batch_files):
             meta = read_audio_meta(fpath)
             metas.append(meta)
@@ -525,14 +523,10 @@ def main():
                 "artist": meta["artist"],
                 "has_year": bool(meta["year"]),
             })
-            if audio_enabled:
-                b64 = extract_audio_clip_b64(fpath, ffmpeg_exe, meta.get("duration_sec", 0.0))
-                if b64:
-                    audio_clips.append((idx, b64))
 
-        print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiで解析中...")
+        print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiでテキスト解析中...")
         system_prompt = build_system_prompt(db_rows, artist_dict)
-        results = call_gemini(api_key, args.model, system_prompt, batch_input, audio_clips=audio_clips)
+        results = call_gemini(api_key, args.model, system_prompt, batch_input)
         res_by_idx = {r.get("index"): r for r in results if isinstance(r, dict)}
 
         batch_new_tags = []
@@ -556,21 +550,23 @@ def main():
             if isinstance(r.get("new_hashtags"), list):
                 batch_new_tags.extend(r["new_hashtags"])
 
-            print(f"  [{len(log_rows) + 1}] ✓ {fpath.name}")
+            entry_num = len(entries) + 1
+            print(f"  [{entry_num}] ✓ {fpath.name}")
             print(f"    Artist : {meta['artist']} -> {new_artist}")
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
             print(f"    Group  : {merged_group}")
             print(f"    Comment: {merged_comment}")
 
-            year_to_write = final_year if not meta["year"] else ""
-            if args.review:
-                planned_writes.append((fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment))
-            elif not args.dry_run:
-                write_audio_meta(fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment)
-
-            log_rows.append([
-                fpath.name, meta["artist"], new_artist, new_genre, final_year, merged_group, merged_comment
-            ])
+            entries.append({
+                "fpath": fpath,
+                "meta": meta,
+                "new_artist": new_artist,
+                "new_genre": new_genre,
+                "final_year": final_year,
+                "year_to_write": final_year if not meta["year"] else "",
+                "merged_group": merged_group,
+                "merged_comment": merged_comment,
+            })
 
         added_count = append_new_hashtags(db_rows, batch_new_tags)
         if added_count:
@@ -579,6 +575,63 @@ def main():
         if start + batch_size < len(files):
             print(f"無料枠制限対策のため {args.sleep}秒 待機中...")
             time.sleep(args.sleep)
+
+    latin_trap_indices = [i for i, e in enumerate(entries) if e["new_genre"] == "Latin Trap"]
+    if audio_enabled and latin_trap_indices:
+        print(f"\n🎧 Latin Trap と判定された {len(latin_trap_indices)}曲 のみ、サビ付近30秒の実音で Reggaeton / Latin Trap を再確認します...")
+        audio_batch_size = 4
+        for a_start in range(0, len(latin_trap_indices), audio_batch_size):
+            sub_indices = latin_trap_indices[a_start:a_start + audio_batch_size]
+            sub_input = []
+            audio_clips = []
+            for sub_idx, entry_idx in enumerate(sub_indices):
+                e = entries[entry_idx]
+                meta = e["meta"]
+                sub_input.append({
+                    "index": sub_idx,
+                    "filename": meta["filename"],
+                    "title": meta["title"],
+                    "clean_title": meta["clean_title"],
+                    "artist": meta["artist"],
+                    "has_year": bool(meta["year"]),
+                })
+                b64 = extract_audio_clip_b64(e["fpath"], ffmpeg_exe, meta.get("duration_sec", 0.0))
+                if b64:
+                    audio_clips.append((sub_idx, b64))
+
+            if audio_clips:
+                if a_start == 0:
+                    time.sleep(min(args.sleep, 3.0))
+                system_prompt = build_system_prompt(db_rows, artist_dict)
+                re_results = call_gemini(api_key, args.model, system_prompt, sub_input, audio_clips=audio_clips)
+                re_by_idx = {r.get("index"): r for r in re_results if isinstance(r, dict)}
+                for sub_idx, entry_idx in enumerate(sub_indices):
+                    e = entries[entry_idx]
+                    r = re_by_idx.get(sub_idx, {})
+                    re_genre = (r.get("genre") or "").strip()
+                    if re_genre in ALLOWED_GENRES and re_genre != e["new_genre"]:
+                        print(f"  [実音再判定] [{entry_idx + 1}] {e['fpath'].name}: {e['new_genre']} -> {re_genre}")
+                        e["new_genre"] = re_genre
+                    else:
+                        print(f"  [実音確認OK] [{entry_idx + 1}] {e['fpath'].name}: {e['new_genre']} のまま")
+                    e["merged_group"] = merge_comma_tags(e["merged_group"], (r.get("grouping") or "").strip())
+                    e["merged_comment"] = merge_comma_tags(e["merged_comment"], (r.get("comment") or "").strip())
+
+            if a_start + audio_batch_size < len(latin_trap_indices):
+                time.sleep(args.sleep)
+
+    log_rows = []
+    planned_writes = []
+    for e in entries:
+        fpath = e["fpath"]
+        meta = e["meta"]
+        if args.review:
+            planned_writes.append((fpath, e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"]))
+        elif not args.dry_run:
+            write_audio_meta(fpath, e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"])
+        log_rows.append([
+            fpath.name, meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"]
+        ])
 
     log_path = target_dir / "tag_log.csv"
     with log_path.open("w", encoding="utf-8-sig", newline="") as f:

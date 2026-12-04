@@ -15,12 +15,13 @@
    ※全曲の変換結果は同じフォルダの「tag_log.csv」にも保存されます。
 
 ■ GitHubで自動更新する場合（初回だけ・ファイル置き換え不要になります）
-1. GitHubから「dj-auto-tagger」フォルダを取得する（このリポジトリは非公開なのでサインインが必要です）
-   ・いちばんラクなのは「GitHub Desktop」（https://desktop.github.com）を入れて、
-     サインイン → File → Clone repository → Momo-chan2026/dj-auto-tagger を選ぶ
-   ・ターミナルに慣れている場合は、gh（GitHub CLI）を入れて gh auth login のあと
+1. GitHubから「dj-auto-tagger」フォルダを取得する（初回だけ）
+   ・「ターミナル」を開いて、下の2行を1行ずつコピペして Enter
        cd ~/Desktop
-       gh repo clone Momo-chan2026/dj-auto-tagger
+       git clone https://github.com/Momo-chan2026/dj-auto-tagger.git
+   ・もしユーザー名／パスワードを聞かれた場合（リポジトリを非公開にした場合）は、
+     「GitHub Desktop」（https://desktop.github.com）を入れて、
+     サインイン → File → Clone repository → Momo-chan2026/dj-auto-tagger を選ぶのがラクです
 2. 取得した「dj-auto-tagger」フォルダで「1_install_tools.command」を実行し、
    自動でできた「gemini_api_key.txt」にAPIキーを貼り付けて保存
    ※前のフォルダにAPIキーや、自動追加されたハッシュタグ（hashtags_db.csv）がある場合は、

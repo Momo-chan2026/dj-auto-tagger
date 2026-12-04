@@ -43,6 +43,25 @@ ALLOWED_GENRES = [
 
 SUPPORTED_EXTS = {".mp3", ".m4a", ".aac", ".aiff", ".aif"}
 HASHTAGS_DB_PATH = Path(__file__).parent / "hashtags_db.csv"
+ARTIST_DICT_PATH = Path(__file__).parent / "artist_dict.csv"
+
+
+def load_artist_dict() -> list[tuple[str, str]]:
+    if not ARTIST_DICT_PATH.exists():
+        return []
+    pairs = []
+    with ARTIST_DICT_PATH.open("r", encoding="utf-8-sig", newline="") as f:
+        reader = csv.reader(f)
+        for i, row in enumerate(reader):
+            if not row or len(row) < 2:
+                continue
+            src = row[0].strip()
+            dst = row[1].strip()
+            if i == 0 and ("表記" in src or "artist" in src.lower()):
+                continue
+            if src and dst:
+                pairs.append((src, dst))
+    return pairs
 
 
 def load_hashtags_db() -> list[dict]:
@@ -88,16 +107,21 @@ def append_new_hashtags(db_rows: list[dict], new_tags: list[dict]) -> int:
     return len(added)
 
 
-def build_system_prompt(db_rows: list[dict]) -> str:
+def build_system_prompt(db_rows: list[dict], artist_dict: list[tuple[str, str]] | None = None) -> str:
     tag_lines = "\n".join(
         f"     - {r['hashtag']}: {r['description']}" for r in db_rows
     ) or "     - #Nu-Funk, #NeoSoul, #DancePop, #Soul, #UKGarage, #Drill, #Sensual, #Nu-Disco, #NJS"
+    artist_lines = "\n".join(
+        f"     - {src} -> {dst}" for src, dst in (artist_dict or [])
+    ) or "     (登録なし)"
     return f"""あなたはプロDJ（Serato + iTunes運用）のライブラリ整理アシスタントです。
 渡された楽曲リスト（ファイル名・既存タイトル・既存アーティスト）それぞれについて、以下のJSON配列のみを返してください（マークダウンや説明文は不要）。
 
 【ルール】
 1. artist_en:
    - 検索性向上のため、アーティスト名を必ず英語またはローマ字表記に直してください（例: 宇多田ヒカル -> Hikaru Utada、Bad Bunny -> Bad Bunny）。
+   - 【アーティスト表記辞書】に一致・該当するアーティスト名がある場合は、必ず指定どおりの英語表記を使ってください:
+{artist_lines}
 2. genre:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
@@ -402,7 +426,9 @@ def main():
         sys.exit(0)
 
     db_rows = load_hashtags_db()
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個")
+    artist_dict = load_artist_dict()
+    artist_exact_map = {src.lower(): dst for src, dst in artist_dict}
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
@@ -427,7 +453,7 @@ def main():
             })
 
         print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiで解析中...")
-        system_prompt = build_system_prompt(db_rows)
+        system_prompt = build_system_prompt(db_rows, artist_dict)
         results = call_gemini(api_key, args.model, system_prompt, batch_input)
         res_by_idx = {r.get("index"): r for r in results if isinstance(r, dict)}
 
@@ -436,6 +462,9 @@ def main():
             meta = metas[idx]
             r = res_by_idx.get(idx, {})
             new_artist = (r.get("artist_en") or meta["artist"]).strip()
+            exact_key = meta["artist"].strip().lower()
+            if exact_key in artist_exact_map:
+                new_artist = artist_exact_map[exact_key]
             new_genre = (r.get("genre") or "").strip()
             if new_genre not in ALLOWED_GENRES:
                 new_genre = meta["genre"] or "Main Stream"

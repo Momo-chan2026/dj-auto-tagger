@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""
+DJ Tomomy Mac Auto-Tagger
+- Reads MP3 / M4A (AAC) / AIFF files from a target folder
+- Uses Gemini API (Google AI Studio free tier friendly, batched) to:
+  1. Convert Artist name to English / Romaji
+  2. Classify Genre from Tomomy's exact genre list
+  3. Fill Grouping (subgenre #tags, Salsa country/subgenre tags)
+  4. Fill Comment (sampling source "Artist - Track", mood emojis, comma-space separated)
+- Logs all changes to tag_log.csv and supports --dry-run
+"""
+
+import argparse
+import csv
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+try:
+    from mutagen import File as MutagenFile
+    from mutagen.id3 import ID3, TPE1, TCON, TIT1, COMM, TDRC
+    from mutagen.mp4 import MP4
+    from mutagen.aiff import AIFF
+except ImportError:
+    print("エラー: mutagen がインストールされていません。先に install_tools.command を実行してください。")
+    sys.exit(1)
+
+ALLOWED_GENRES = [
+    "Main Stream", "Cumbia", "Reggaeton", "Hip Hop", "R & B", "Merengue",
+    "Dance", "House", "Transition", "Bachata", "Salsa", "Reggae", "Afrobeats",
+    "K-Pop", "EDM", "Guaracha", "J Rap", "Dancehall", "J-Pop",
+    "Latin Pop", "Latin House", "Rock", "Moombahton", "Sound Effect", "Chacha",
+    "Funki", "Latin Afro", "Holiday", "French", "Spanish Reggae", "Disco",
+    "Dembow", "Latin Trap", "Soca", "World", "Spanish Rap", "Soundtrack",
+    "Kids", "Instrumental", "Jazz"
+]
+
+SUPPORTED_EXTS = {".mp3", ".m4a", ".aac", ".aiff", ".aif"}
+HASHTAGS_DB_PATH = Path(__file__).parent / "hashtags_db.csv"
+
+
+def load_hashtags_db() -> list[dict]:
+    if not HASHTAGS_DB_PATH.exists():
+        return []
+    rows = []
+    with HASHTAGS_DB_PATH.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            tag = (row.get("hashtag") or "").strip()
+            if tag:
+                rows.append({
+                    "hashtag": tag,
+                    "description": (row.get("description") or "").strip(),
+                    "example_genres": (row.get("example_genres") or "").strip(),
+                })
+    return rows
+
+
+def append_new_hashtags(db_rows: list[dict], new_tags: list[dict]) -> int:
+    existing = {r["hashtag"].lower() for r in db_rows}
+    added = []
+    for item in new_tags:
+        if not isinstance(item, dict):
+            continue
+        tag = (item.get("hashtag") or "").strip()
+        if not tag.startswith("#") or tag.lower() in existing:
+            continue
+        existing.add(tag.lower())
+        row = {
+            "hashtag": tag,
+            "description": (item.get("description") or "").strip(),
+            "example_genres": (item.get("example_genres") or "").strip(),
+        }
+        db_rows.append(row)
+        added.append(row)
+    if not added:
+        return 0
+    file_exists = HASHTAGS_DB_PATH.exists()
+    with HASHTAGS_DB_PATH.open("a", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["hashtag", "description", "example_genres"])
+        if not file_exists:
+            writer.writeheader()
+        writer.writerows(added)
+    return len(added)
+
+
+def build_system_prompt(db_rows: list[dict]) -> str:
+    tag_lines = "\n".join(
+        f"     - {r['hashtag']}: {r['description']}" for r in db_rows
+    ) or "     - #Nu-Funk, #NeoSoul, #DancePop, #Soul, #UKGarage, #Drill, #Sensual, #Nu-Disco, #NJS"
+    return f"""あなたはプロDJ（Serato + iTunes運用）のライブラリ整理アシスタントです。
+渡された楽曲リスト（ファイル名・既存タイトル・既存アーティスト）それぞれについて、以下のJSON配列のみを返してください（マークダウンや説明文は不要）。
+
+【ルール】
+1. artist_en:
+   - 検索性向上のため、アーティスト名を必ず英語またはローマ字表記に直してください（例: 宇多田ヒカル -> Hikaru Utada、Bad Bunny -> Bad Bunny）。
+2. genre:
+   - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
+     {", ".join(ALLOWED_GENRES)}
+   - 洋楽ポップス・Top40系の楽曲は「Pop」ではなく必ず「Main Stream」にしてください。
+   - 曲名やファイル名に `(House Edit)`, `(Reggaeton Remix)`, `(Afrobeats Bootleg)`, `Transition` のようなジャンル・用途を示す語が含まれている場合は、そのジャンルを許可リストから優先して選んでください。
+3. year:
+   - その曲（原曲）のリリース年を西暦4桁の文字列（例: "2024"）で返してください。分からない場合は空文字 "" にしてください。
+4. grouping:
+   - iTunesの「グループ」欄用。サブジャンルや特徴の #タグ を ", "（カンマ＋半角スペース）区切りで1〜3個入れてください。
+   - 表記ゆれを防ぐため、まず以下の【登録済みハッシュタグDB】から当てはまるものを優先して使ってください:
+{tag_lines}
+   - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
+   - Salsaの場合は国タグとサブジャンルを入れてください:
+     国タグ例: [CUB🇨🇺], [VEZ🇻🇪], [PER🇵🇪], [COL🇨🇴], [PR🇵🇷], [MEX🇲🇽], [BRZ🇧🇷], [PAN🇵🇦], [PR🇵🇷NY🗽], [DOM🇩🇴]
+     サブジャンル例: Dura, Romantica
+   - 分からなければ空文字 "" にしてください。
+4. comment:
+   - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
+   - ① サンプリング元ネタは「誰が聴いても明らかな有名サンプリング・カバー」と100%確信できる曲のみ「アーティスト名 - 曲目」形式で記載（例: Chic - Good Times）。少しでも曖昧・不明・元ネタなしなら必ず省略。
+   - ② 雰囲気絵文字を当てはまるものだけ記載:
+     🌱 (若者曲・トレンド系)
+     🍑 (TwerkやPerreoなどお尻振る系・セクシー系)
+     ✂️ (イントロ印象的 / カットイン向き)
+     ☀️ (明るい・晴れやか)
+     ⛅️ (ゆるい・チル系)
+   - 不明な項目を無理に捏造しないでください。
+
+【出力JSON形式】
+[
+  {{
+    "index": 0,
+    "title": "曲名",
+    "artist_en": "English Artist Name",
+    "genre": "許可リストから1つ",
+    "year": "2024",
+    "grouping": "#Tag1, #Tag2",
+    "comment": "Original Artist - Sample Track, ☀️",
+    "new_hashtags": []
+  }}
+]
+"""
+
+POOL_NOISE_RE = re.compile(
+    r"\s*[\(\[]([^)\]]*(?:intro|outro|dirty|clean|quick\s*hit|short\s*edit|extended|acapella|instrumental|redrum|transition|bootleg|mashup|edit|remix|bpm|\d{2,3}\s*-\s*\d{2,3})[^)\]]*)[\)\]]",
+    re.IGNORECASE,
+)
+
+
+def clean_title_for_lookup(raw_title: str, filename: str) -> str:
+    base = raw_title or Path(filename).stem
+    cleaned = POOL_NOISE_RE.sub("", base)
+    cleaned = re.sub(r"\s*-\s*(?:intro|outro|dirty|clean|extended|quick\s*hit|short\s*edit).*$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -_")
+    return cleaned or base
+
+
+def read_audio_meta(path: Path) -> dict:
+    ext = path.suffix.lower()
+    title = ""
+    artist = ""
+    genre = ""
+    year = ""
+    grouping = ""
+    comment = ""
+
+    try:
+        if ext == ".mp3":
+            audio = MutagenFile(path, easy=False)
+            if audio and audio.tags:
+                if "TIT2" in audio.tags:
+                    title = str(audio.tags["TIT2"].text[0])
+                if "TPE1" in audio.tags:
+                    artist = str(audio.tags["TPE1"].text[0])
+                if "TCON" in audio.tags:
+                    genre = str(audio.tags["TCON"].text[0])
+                if "TDRC" in audio.tags:
+                    year = str(audio.tags["TDRC"].text[0])[:4]
+                elif "TYER" in audio.tags:
+                    year = str(audio.tags["TYER"].text[0])[:4]
+                if "TIT1" in audio.tags:
+                    grouping = str(audio.tags["TIT1"].text[0])
+                for k, v in audio.tags.items():
+                    if k.startswith("COMM"):
+                        comment = str(v.text[0]) if v.text else ""
+                        break
+        elif ext in {".m4a", ".aac"}:
+            audio = MP4(path)
+            if audio.tags:
+                title = (audio.tags.get("\xa9nam") or [""])[0]
+                artist = (audio.tags.get("\xa9ART") or [""])[0]
+                genre = (audio.tags.get("\xa9gen") or [""])[0]
+                year = str((audio.tags.get("\xa9day") or [""])[0])[:4]
+                grouping = (audio.tags.get("\xa9grp") or [""])[0]
+                comment = (audio.tags.get("\xa9cmt") or [""])[0]
+        elif ext in {".aiff", ".aif"}:
+            audio = AIFF(path)
+            if audio.tags:
+                if "TIT2" in audio.tags:
+                    title = str(audio.tags["TIT2"].text[0])
+                if "TPE1" in audio.tags:
+                    artist = str(audio.tags["TPE1"].text[0])
+                if "TCON" in audio.tags:
+                    genre = str(audio.tags["TCON"].text[0])
+                if "TDRC" in audio.tags:
+                    year = str(audio.tags["TDRC"].text[0])[:4]
+                elif "TYER" in audio.tags:
+                    year = str(audio.tags["TYER"].text[0])[:4]
+                if "TIT1" in audio.tags:
+                    grouping = str(audio.tags["TIT1"].text[0])
+                for k, v in audio.tags.items():
+                    if k.startswith("COMM"):
+                        comment = str(v.text[0]) if v.text else ""
+                        break
+    except Exception as e:
+        print(f"  [読み込み警告] {path.name}: {e}")
+
+    return {
+        "filename": path.name,
+        "title": title.strip(),
+        "clean_title": clean_title_for_lookup(title.strip(), path.name),
+        "artist": artist.strip(),
+        "genre": genre.strip(),
+        "year": year.strip(),
+        "grouping": grouping.strip(),
+        "comment": comment.strip(),
+    }
+
+
+def merge_comma_tags(existing: str, incoming: str) -> str:
+    parts = []
+    seen = set()
+    for raw in (existing, incoming):
+        if not raw:
+            continue
+        for item in raw.split(","):
+            s = item.strip()
+            if s and s not in seen:
+                seen.add(s)
+                parts.append(s)
+    return ", ".join(parts)
+
+
+def write_audio_meta(path: Path, artist_en: str, genre: str, year: str, grouping: str, comment: str):
+    ext = path.suffix.lower()
+    if ext == ".mp3":
+        try:
+            tags = ID3(path)
+        except Exception:
+            tags = ID3()
+        if artist_en:
+            tags["TPE1"] = TPE1(encoding=3, text=artist_en)
+        if genre:
+            tags["TCON"] = TCON(encoding=3, text=genre)
+        if year and "TDRC" not in tags and "TYER" not in tags:
+            tags["TDRC"] = TDRC(encoding=3, text=year)
+        if grouping:
+            tags["TIT1"] = TIT1(encoding=3, text=grouping)
+        if comment:
+            for k in list(tags.keys()):
+                if k.startswith("COMM"):
+                    del tags[k]
+            tags["COMM::eng"] = COMM(encoding=3, lang="eng", desc="", text=comment)
+        tags.save(path, v2_version=3)
+
+    elif ext in {".m4a", ".aac"}:
+        audio = MP4(path)
+        if audio.tags is None:
+            audio.add_tags()
+        if artist_en:
+            audio.tags["\xa9ART"] = [artist_en]
+        if genre:
+            audio.tags["\xa9gen"] = [genre]
+        if year and not audio.tags.get("\xa9day"):
+            audio.tags["\xa9day"] = [year]
+        if grouping:
+            audio.tags["\xa9grp"] = [grouping]
+        if comment:
+            audio.tags["\xa9cmt"] = [comment]
+        audio.save()
+
+    elif ext in {".aiff", ".aif"}:
+        audio = AIFF(path)
+        if audio.tags is None:
+            audio.add_tags()
+        if artist_en:
+            audio.tags["TPE1"] = TPE1(encoding=3, text=artist_en)
+        if genre:
+            audio.tags["TCON"] = TCON(encoding=3, text=genre)
+        if year and "TDRC" not in audio.tags and "TYER" not in audio.tags:
+            audio.tags["TDRC"] = TDRC(encoding=3, text=year)
+        if grouping:
+            audio.tags["TIT1"] = TIT1(encoding=3, text=grouping)
+        if comment:
+            for k in list(audio.tags.keys()):
+                if k.startswith("COMM"):
+                    del audio.tags[k]
+            audio.tags["COMM::eng"] = COMM(encoding=3, lang="eng", desc="", text=comment)
+        audio.save()
+
+
+def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict]) -> list[dict]:
+    user_payload = json.dumps(items, ensure_ascii=False, indent=2)
+    body = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"parts": [{"text": f"以下の楽曲リストを解析してJSON配列で返してください:\n{user_payload}"}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json"
+        }
+    }
+    candidates = [model] + [
+        m for m in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+        if m != model
+    ]
+
+    last_err = None
+    for m in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
+        for attempt in range(3):
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = re.sub(r"^```json\s*|\s*```$", "", text, flags=re.DOTALL).strip()
+                return json.loads(text)
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="replace")
+                last_err = f"Gemini API HTTP {e.code} ({m}): {err_body}"
+                if e.code in (429, 500, 503):
+                    wait_s = 4 * (attempt + 1)
+                    print(f"  [混雑/待機] {m} が混み合っているため {wait_s}秒後に再試行します...")
+                    time.sleep(wait_s)
+                    continue
+                if e.code == 404:
+                    break
+                raise RuntimeError(last_err)
+        print(f"  [モデル切替] {m} から別モデルへ切り替えます...")
+
+    raise RuntimeError(last_err or "Gemini API の呼び出しに失敗しました")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
+    parser.add_argument("folder", help="曲が入っているフォルダのパス")
+    parser.add_argument("--batch-size", type=int, default=12, help="1回のAPI送信曲数 (既定: 12)")
+    parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
+    parser.add_argument("--model", default="gemini-3.5-flash-lite", help="Geminiモデル名")
+    parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
+    args = parser.parse_args()
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        key_file = Path(__file__).parent / "gemini_api_key.txt"
+        if key_file.exists():
+            api_key = key_file.read_text(encoding="utf-8").strip()
+
+    if not api_key:
+        print("エラー: GEMINI_API_KEY が設定されていません。")
+        print("同じフォルダの gemini_api_key.txt にAPIキーを貼り付けて保存してください。")
+        sys.exit(1)
+
+    target_dir = Path(args.folder).expanduser().resolve()
+    if not target_dir.is_dir():
+        print(f"エラー: フォルダが見つかりません: {target_dir}")
+        sys.exit(1)
+
+    files = sorted([p for p in target_dir.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS])
+    if not files:
+        print("対象の音声ファイル (MP3 / M4A / AIFF) が見つかりませんでした。")
+        sys.exit(0)
+
+    db_rows = load_hashtags_db()
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個")
+    if args.dry_run:
+        print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
+
+    log_rows = []
+    for start in range(0, len(files), args.batch_size):
+        batch_files = files[start:start + args.batch_size]
+        batch_input = []
+        metas = []
+        for idx, fpath in enumerate(batch_files):
+            meta = read_audio_meta(fpath)
+            metas.append(meta)
+            batch_input.append({
+                "index": idx,
+                "filename": meta["filename"],
+                "title": meta["title"],
+                "clean_title": meta["clean_title"],
+                "artist": meta["artist"],
+                "has_year": bool(meta["year"]),
+            })
+
+        print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiで解析中...")
+        system_prompt = build_system_prompt(db_rows)
+        results = call_gemini(api_key, args.model, system_prompt, batch_input)
+        res_by_idx = {r.get("index"): r for r in results if isinstance(r, dict)}
+
+        batch_new_tags = []
+        for idx, fpath in enumerate(batch_files):
+            meta = metas[idx]
+            r = res_by_idx.get(idx, {})
+            new_artist = (r.get("artist_en") or meta["artist"]).strip()
+            new_genre = (r.get("genre") or "").strip()
+            if new_genre not in ALLOWED_GENRES:
+                new_genre = meta["genre"] or "Main Stream"
+
+            raw_year = str(r.get("year") or "").strip()
+            ai_year = raw_year if re.fullmatch(r"\d{4}", raw_year) else ""
+            final_year = meta["year"] or ai_year
+
+            merged_group = merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip())
+            merged_comment = merge_comma_tags(meta["comment"], (r.get("comment") or "").strip())
+            if isinstance(r.get("new_hashtags"), list):
+                batch_new_tags.extend(r["new_hashtags"])
+
+            print(f"  ✓ {fpath.name}")
+            print(f"    Artist : {meta['artist']} -> {new_artist}")
+            print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
+            print(f"    Group  : {merged_group}")
+            print(f"    Comment: {merged_comment}")
+
+            if not args.dry_run:
+                write_audio_meta(fpath, new_artist, new_genre, final_year if not meta["year"] else "", merged_group, merged_comment)
+
+            log_rows.append([
+                fpath.name, meta["artist"], new_artist, new_genre, final_year, merged_group, merged_comment
+            ])
+
+        added_count = append_new_hashtags(db_rows, batch_new_tags)
+        if added_count:
+            print(f"  [DB更新] 新しいハッシュタグ {added_count}個を hashtags_db.csv に自動追加しました！")
+
+        if start + args.batch_size < len(files):
+            print(f"無料枠制限対策のため {args.sleep}秒 待機中...")
+            time.sleep(args.sleep)
+
+    log_path = target_dir / "tag_log.csv"
+    with log_path.open("w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Filename", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment"])
+        writer.writerows(log_rows)
+
+    print(f"\n完了！ログを保存しました: {log_path}")
+
+
+if __name__ == "__main__":
+    main()

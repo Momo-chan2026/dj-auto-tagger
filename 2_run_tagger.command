@@ -50,13 +50,7 @@ if [ -z "$FOLDER_PATH" ]; then
 fi
 
 echo ""
-echo "まずテスト実行（書き換えなし）しますか？ [y/N]"
-read -r DRY
-if [[ "$DRY" =~ ^[Yy]$ ]]; then
-  python3 dj_tagger.py "$FOLDER_PATH" --dry-run
-else
-  python3 dj_tagger.py "$FOLDER_PATH"
-fi
+python3 dj_tagger.py "$FOLDER_PATH" --review
 
 echo ""
-read -p "Enterキーで終了します..."
+read -p "Enterキーで終了..."

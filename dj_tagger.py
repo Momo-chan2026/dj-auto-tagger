@@ -377,6 +377,7 @@ def main():
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
+    parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
     args = parser.parse_args()
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -404,8 +405,11 @@ def main():
     print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
+    elif args.review:
+        print("※ テスト解析 → 確認 → 本番反映モード（まずは書き換えなしで解析します）")
 
     log_rows = []
+    planned_writes = []
     for start in range(0, len(files), args.batch_size):
         batch_files = files[start:start + args.batch_size]
         batch_input = []
@@ -451,8 +455,11 @@ def main():
             print(f"    Group  : {merged_group}")
             print(f"    Comment: {merged_comment}")
 
-            if not args.dry_run:
-                write_audio_meta(fpath, new_artist, new_genre, final_year if not meta["year"] else "", merged_group, merged_comment)
+            year_to_write = final_year if not meta["year"] else ""
+            if args.review:
+                planned_writes.append((fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment))
+            elif not args.dry_run:
+                write_audio_meta(fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment)
 
             log_rows.append([
                 fpath.name, meta["artist"], new_artist, new_genre, final_year, merged_group, merged_comment
@@ -472,7 +479,21 @@ def main():
         writer.writerow(["Filename", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment"])
         writer.writerows(log_rows)
 
-    print(f"\n完了！ログを保存しました: {log_path}")
+    print(f"\nテスト解析完了！ログを保存しました: {log_path}")
+
+    if args.review and planned_writes:
+        print("\n=== テスト結果の確認 ===")
+        print("上の結果（または tag_log.csv）を確認してください。")
+        try:
+            ans = input("このまま音楽ファイルに本番反映（書き換え）しますか？ [y/N] ").strip().lower()
+        except EOFError:
+            ans = ""
+        if ans == "y":
+            for fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment in planned_writes:
+                write_audio_meta(fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment)
+            print(f"\n✅ 全{len(planned_writes)}曲の本番反映が完了しました！このまま iTunes に入れられます。")
+        else:
+            print("\n今回はファイルを書き換えずに終了しました（tag_log.csv は残っています）。")
 
 
 if __name__ == "__main__":

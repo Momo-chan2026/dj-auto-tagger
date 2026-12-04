@@ -45,7 +45,10 @@
 1. 対象ファイル・モデル
    - 対応形式: MP3 / M4A (AAC) / AIFF（既存タグを保持しつつ追記・更新）
    - 使用AIモデル: gemini-3.8-flash（混雑時は gemini-3.5-flash-lite → gemini-3.5-flash へ自動フォールバック）
-   - 1回の送信曲数: 8曲ずつ（バッチ間隔 6秒）
+   - 1回の送信曲数: 4曲ずつ（バッチ間隔 6秒、音声なし `--no-audio` 時は8曲ずつ）
+   - 音声試聴によるリズム・雰囲気判定:
+     ・各曲のサビ付近30秒（45秒目〜、短い曲は中盤）をモノラル64kbps MP3で切り出してGeminiに聴かせ、Dembow（Reggaeton）かトラップビート（Latin Trap）かを実際の音で判別
+     ・Macに `ffmpeg` / `imageio-ffmpeg` がない場合は `2_run_tagger.command` 起動時に自動導入（テキストのみ判定は `--no-audio`）
 
 2. アーティスト名・曲名・リリース年
    - アーティスト名:

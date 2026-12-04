@@ -7,8 +7,8 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "必要なライブラリ (mutagen) をインストールしています..."
-python3 -m pip install --user --upgrade mutagen || pip3 install --upgrade mutagen
+echo "必要なライブラリ (mutagen, imageio-ffmpeg) をインストールしています..."
+python3 -m pip install --user --upgrade mutagen imageio-ffmpeg || pip3 install --upgrade mutagen imageio-ffmpeg
 
 if [ ! -f "gemini_api_key.txt" ]; then
   touch gemini_api_key.txt

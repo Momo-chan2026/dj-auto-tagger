@@ -35,6 +35,11 @@ if [ -d ".git" ]; then
   echo ""
 fi
 
+if ! command -v ffmpeg >/dev/null 2>&1 && ! python3 -c "import imageio_ffmpeg" >/dev/null 2>&1; then
+  echo "音声試聴用のツール (imageio-ffmpeg) を初回のみ導入しています..."
+  python3 -m pip install --user --quiet imageio-ffmpeg || true
+fi
+
 echo "タグ付けしたい曲が入ったフォルダを、このウィンドウにドラッグ＆ドロップして Enter を押してください："
 read -r FOLDER_PATH
 FOLDER_PATH="${FOLDER_PATH%\"}"

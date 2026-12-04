@@ -11,11 +11,14 @@ DJ Tomomy Mac Auto-Tagger
 """
 
 import argparse
+import base64
 import csv
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -135,6 +138,12 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
      - **J-Pop**: `Kids` でも `J Rap` でもない日本のアーティスト曲。
        - 日本語シティポップの場合は `genre` を `J-Pop` にし、`grouping` に `#CityPop` を必ず入れる。
    - 曲名やファイル名に `(House Edit)`, `(Reggaeton Remix)`, `(Afrobeats Bootleg)`, `Transition` のようなジャンル・用途を示す語が含まれている場合は、そのジャンルを許可リストから優先して選んでください（日本のアーティスト特例より優先してOK）。
+   - **【音声（試聴クリップ）の聴き分けルール】**:
+     - 楽曲のサビ付近30秒の試聴音声が添付されている場合は、アーティスト名や先入観だけで決めず、**実際のビート・リズム・サウンドを聴いてジャンルと雰囲気を判定してください**。
+     - 特に **Reggaeton と Latin Trap の区別**:
+       - **Reggaeton**: 「ド・チャッ・ドド・チャッ」という **Dembow（デムボウ）リズム** が鳴っている曲（アーティストが普段トラップ系でも、この曲のビートがデムボウなら必ず `Reggaeton`）。
+       - **Latin Trap**: 重い808ベースと細かく刻むトラップのハイハット（チチチチ…）が中心で、デムボウではない曲。
+     - 音声が添付されていない曲のみ、テキスト情報から判定してください。
 3. year:
    - その曲（原曲）のリリース年を西暦4桁の文字列（例: "2024"）で返してください。分からない場合は空文字 "" にしてください。
 4. grouping:
@@ -194,10 +203,13 @@ def read_audio_meta(path: Path) -> dict:
     year = ""
     grouping = ""
     comment = ""
+    duration_sec = 0.0
 
     try:
         if ext == ".mp3":
             audio = MutagenFile(path, easy=False)
+            if audio and getattr(audio, "info", None):
+                duration_sec = float(getattr(audio.info, "length", 0.0) or 0.0)
             if audio and audio.tags:
                 if "TIT2" in audio.tags:
                     title = str(audio.tags["TIT2"].text[0])
@@ -217,6 +229,8 @@ def read_audio_meta(path: Path) -> dict:
                         break
         elif ext in {".m4a", ".aac"}:
             audio = MP4(path)
+            if getattr(audio, "info", None):
+                duration_sec = float(getattr(audio.info, "length", 0.0) or 0.0)
             if audio.tags:
                 title = (audio.tags.get("\xa9nam") or [""])[0]
                 artist = (audio.tags.get("\xa9ART") or [""])[0]
@@ -226,6 +240,8 @@ def read_audio_meta(path: Path) -> dict:
                 comment = (audio.tags.get("\xa9cmt") or [""])[0]
         elif ext in {".aiff", ".aif"}:
             audio = AIFF(path)
+            if getattr(audio, "info", None):
+                duration_sec = float(getattr(audio.info, "length", 0.0) or 0.0)
             if audio.tags:
                 if "TIT2" in audio.tags:
                     title = str(audio.tags["TIT2"].text[0])
@@ -255,7 +271,52 @@ def read_audio_meta(path: Path) -> dict:
         "year": year.strip(),
         "grouping": grouping.strip(),
         "comment": comment.strip(),
+        "duration_sec": duration_sec,
     }
+
+
+def get_ffmpeg_exe():
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def extract_audio_clip_b64(path: Path, ffmpeg_exe: str, duration_sec: float) -> str:
+    if not ffmpeg_exe:
+        return ""
+    if duration_sec >= 90:
+        start_sec = 45
+    elif duration_sec >= 40:
+        start_sec = int(duration_sec * 0.35)
+    else:
+        start_sec = 0
+    cmd = [
+        ffmpeg_exe,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-ss", str(start_sec),
+        "-t", "30",
+        "-i", str(path),
+        "-vn",
+        "-ac", "1",
+        "-ar", "22050",
+        "-b:a", "64k",
+        "-f", "mp3",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        if proc.returncode == 0 and proc.stdout:
+            return base64.b64encode(proc.stdout).decode("ascii")
+    except Exception:
+        pass
+    return ""
 
 
 def merge_comma_tags(existing: str, incoming: str) -> str:
@@ -341,12 +402,18 @@ def extract_json_array(text: str) -> list[dict]:
         raise
 
 
-def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict]) -> list[dict]:
+def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict], audio_clips=None) -> list[dict]:
     user_payload = json.dumps(items, ensure_ascii=False, indent=2)
     prompt_text = f"以下の楽曲リストを解析してJSON配列のみを返してください:\n{user_payload}"
+    req_parts = [{"text": prompt_text}]
+    if audio_clips:
+        for idx, b64 in audio_clips:
+            if b64:
+                req_parts.append({"text": f"--- Track index {idx} 試聴音声 (30秒) ---"})
+                req_parts.append({"inlineData": {"mimeType": "audio/mp3", "data": b64}})
     body = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"parts": [{"text": prompt_text}]}],
+        "contents": [{"parts": req_parts}],
         "generationConfig": {
             "temperature": 0.15,
             "responseMimeType": "application/json"
@@ -368,7 +435,7 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
+                with urllib.request.urlopen(req, timeout=120) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 parts = data["candidates"][0]["content"]["parts"]
                 text = "".join(p.get("text", "") for p in parts).strip()
@@ -398,9 +465,10 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict])
 def main():
     parser = argparse.ArgumentParser(description="DJ Tomomy Auto-Tagger")
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
-    parser.add_argument("--batch-size", type=int, default=8, help="1回のAPI送信曲数 (既定: 8)")
+    parser.add_argument("--batch-size", type=int, default=0, help="1回のAPI送信曲数 (既定: 音声あり4 / 音声なし8)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
+    parser.add_argument("--no-audio", action="store_true", help="音声試聴をせず曲名・アーティスト名のみで高速解析する")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
     args = parser.parse_args()
@@ -429,7 +497,11 @@ def main():
     db_rows = load_hashtags_db()
     artist_dict = load_artist_dict()
     artist_exact_map = {src.lower(): dst for src, dst in artist_dict}
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件")
+    ffmpeg_exe = None if args.no_audio else get_ffmpeg_exe()
+    audio_enabled = bool(ffmpeg_exe)
+    batch_size = args.batch_size if args.batch_size > 0 else (4 if audio_enabled else 8)
+    audio_label = "ON (サビ付近30秒を試聴)" if audio_enabled else "OFF (テキスト情報のみ)"
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 音声判定: {audio_label}")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
@@ -437,10 +509,11 @@ def main():
 
     log_rows = []
     planned_writes = []
-    for start in range(0, len(files), args.batch_size):
-        batch_files = files[start:start + args.batch_size]
+    for start in range(0, len(files), batch_size):
+        batch_files = files[start:start + batch_size]
         batch_input = []
         metas = []
+        audio_clips = []
         for idx, fpath in enumerate(batch_files):
             meta = read_audio_meta(fpath)
             metas.append(meta)
@@ -452,10 +525,14 @@ def main():
                 "artist": meta["artist"],
                 "has_year": bool(meta["year"]),
             })
+            if audio_enabled:
+                b64 = extract_audio_clip_b64(fpath, ffmpeg_exe, meta.get("duration_sec", 0.0))
+                if b64:
+                    audio_clips.append((idx, b64))
 
         print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiで解析中...")
         system_prompt = build_system_prompt(db_rows, artist_dict)
-        results = call_gemini(api_key, args.model, system_prompt, batch_input)
+        results = call_gemini(api_key, args.model, system_prompt, batch_input, audio_clips=audio_clips)
         res_by_idx = {r.get("index"): r for r in results if isinstance(r, dict)}
 
         batch_new_tags = []
@@ -499,7 +576,7 @@ def main():
         if added_count:
             print(f"  [DB更新] 新しいハッシュタグ {added_count}個を hashtags_db.csv に自動追加しました！")
 
-        if start + args.batch_size < len(files):
+        if start + batch_size < len(files):
             print(f"無料枠制限対策のため {args.sleep}秒 待機中...")
             time.sleep(args.sleep)
 

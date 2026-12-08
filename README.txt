@@ -78,6 +78,7 @@
    - 新しいハッシュタグが生成された場合は、A〜Z 順を保ったまま `hashtags_db.csv` へ自動追記
    - GitHub 自動更新時も、Mac側で自動追加されたタグを消さずに統合（`merge_hashtags_db.py`）
    - 個別制約:
+     ・`Hip Hop` ジャンル: 必ず地域タグ（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` 等）を1つ付与
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
 

@@ -1,5 +1,6 @@
 hashtag,description,example_genres
 #Atlanta,アトランタ発のトラップ／バウンス系など南部クラブで定番のHip Hop,Hip Hop
+#Canada,トロントなどカナダ発のメロウ〜バウンシーなHip Hop・R&B,Hip Hop / R & B
 #CityPop,日本のシティポップ（J-Popジャンル専用）,J-Pop
 #DancePop,アップテンポでキャッチー、フロアでも歌って踊れるポップチューン,Main Stream / Dance
 #Drill,重低音と細かく刻むハイハットが特徴のダークで攻撃的なヒップホップ,Hip Hop / J Rap
@@ -7,6 +8,7 @@ hashtag,description,example_genres
 #Indie,インディーポップ／ロック寄りのおしゃれで個性的なラウンジ向きサウンド,Main Stream / Rock
 #Jap-R&B,日本のR&B（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
 #Jap-Reggae,日本のレゲエ（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
+#Midwest,シカゴ・デトロイト・セントルイスなどアメリカ中西部発のHip Hop,Hip Hop
 #NeoSoul,ジャズやR&Bをベースにした温かみのあるソウルフルで大人っぽい曲,R & B
 #NJS,ニュージャックスウィング（80s末〜90s初頭の跳ねるR&Bビート）,R & B / Hip Hop
 #Nu-Disco,70〜80年代ディスコを現代風にアップデートしたおしゃれな4つ打ち,Disco / House / Dance

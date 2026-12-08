@@ -21,6 +21,7 @@ import socket
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -351,6 +352,34 @@ def extract_audio_clip_b64(path: Path, ffmpeg_exe: str, duration_sec: float) -> 
     return ""
 
 
+def normalize_latin_accents(text: str) -> str:
+    if not text:
+        return text
+    text = unicodedata.normalize("NFC", text)
+    out = []
+    for ch in text:
+        decomposed = unicodedata.normalize("NFD", ch)
+        if (
+            len(decomposed) > 1
+            and decomposed[0].isascii()
+            and decomposed[0].isalpha()
+            and all(unicodedata.category(c) == "Mn" for c in decomposed[1:])
+        ):
+            out.append(decomposed[0])
+        else:
+            out.append(ch)
+    res = "".join(out)
+    for src, dst in (
+        ("ø", "o"), ("Ø", "O"),
+        ("ł", "l"), ("Ł", "L"),
+        ("ß", "ss"),
+        ("æ", "ae"), ("Æ", "AE"),
+        ("œ", "oe"), ("Œ", "OE"),
+    ):
+        res = res.replace(src, dst)
+    return unicodedata.normalize("NFC", res)
+
+
 def merge_comma_tags(existing: str, incoming: str) -> str:
     parts = []
     seen = set()
@@ -365,6 +394,13 @@ def merge_comma_tags(existing: str, incoming: str) -> str:
     return ", ".join(parts)
 
 
+def _normalize_id3_frames(tags):
+    for key, frame in list(tags.items()):
+        if hasattr(frame, "encoding") and hasattr(frame, "text") and isinstance(frame.text, list):
+            frame.encoding = 1
+            frame.text = [normalize_latin_accents(str(t)) if isinstance(t, str) else t for t in frame.text]
+
+
 def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, year: str, grouping: str, comment: str):
     ext = path.suffix.lower()
     if ext == ".mp3":
@@ -372,60 +408,65 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             tags = ID3(path)
         except Exception:
             tags = ID3()
+        _normalize_id3_frames(tags)
         if new_title:
-            tags["TIT2"] = TIT2(encoding=3, text=new_title)
+            tags["TIT2"] = TIT2(encoding=1, text=normalize_latin_accents(new_title))
         if artist_en:
-            tags["TPE1"] = TPE1(encoding=3, text=artist_en)
+            tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
         if genre:
-            tags["TCON"] = TCON(encoding=3, text=genre)
+            tags["TCON"] = TCON(encoding=1, text=genre)
         if year and "TDRC" not in tags and "TYER" not in tags:
-            tags["TDRC"] = TDRC(encoding=3, text=year)
+            tags["TDRC"] = TDRC(encoding=1, text=year)
         if grouping:
-            tags["TIT1"] = TIT1(encoding=3, text=grouping)
+            tags["TIT1"] = TIT1(encoding=1, text=normalize_latin_accents(grouping))
         if comment:
             for k in list(tags.keys()):
                 if k.startswith("COMM"):
                     del tags[k]
-            tags["COMM::eng"] = COMM(encoding=3, lang="eng", desc="", text=comment)
-        tags.save(path, v2_version=3)
+            tags["COMM::eng"] = COMM(encoding=1, lang="eng", desc="", text=normalize_latin_accents(comment))
+        tags.save(path, v1=0, v2_version=3)
 
     elif ext in {".m4a", ".aac"}:
         audio = MP4(path)
         if audio.tags is None:
             audio.add_tags()
+        for k in ("\xa9nam", "\xa9ART", "\xa9alb", "aART", "\xa9grp", "\xa9cmt"):
+            if k in audio.tags and isinstance(audio.tags[k], list):
+                audio.tags[k] = [normalize_latin_accents(str(v)) for v in audio.tags[k]]
         if new_title:
-            audio.tags["\xa9nam"] = [new_title]
+            audio.tags["\xa9nam"] = [normalize_latin_accents(new_title)]
         if artist_en:
-            audio.tags["\xa9ART"] = [artist_en]
+            audio.tags["\xa9ART"] = [normalize_latin_accents(artist_en)]
         if genre:
             audio.tags["\xa9gen"] = [genre]
         if year and not audio.tags.get("\xa9day"):
             audio.tags["\xa9day"] = [year]
         if grouping:
-            audio.tags["\xa9grp"] = [grouping]
+            audio.tags["\xa9grp"] = [normalize_latin_accents(grouping)]
         if comment:
-            audio.tags["\xa9cmt"] = [comment]
+            audio.tags["\xa9cmt"] = [normalize_latin_accents(comment)]
         audio.save()
 
     elif ext in {".aiff", ".aif"}:
         audio = AIFF(path)
         if audio.tags is None:
             audio.add_tags()
+        _normalize_id3_frames(audio.tags)
         if new_title:
-            audio.tags["TIT2"] = TIT2(encoding=3, text=new_title)
+            audio.tags["TIT2"] = TIT2(encoding=1, text=normalize_latin_accents(new_title))
         if artist_en:
-            audio.tags["TPE1"] = TPE1(encoding=3, text=artist_en)
+            audio.tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
         if genre:
-            audio.tags["TCON"] = TCON(encoding=3, text=genre)
+            audio.tags["TCON"] = TCON(encoding=1, text=genre)
         if year and "TDRC" not in audio.tags and "TYER" not in audio.tags:
-            audio.tags["TDRC"] = TDRC(encoding=3, text=year)
+            audio.tags["TDRC"] = TDRC(encoding=1, text=year)
         if grouping:
-            audio.tags["TIT1"] = TIT1(encoding=3, text=grouping)
+            audio.tags["TIT1"] = TIT1(encoding=1, text=normalize_latin_accents(grouping))
         if comment:
             for k in list(audio.tags.keys()):
                 if k.startswith("COMM"):
                     del audio.tags[k]
-            audio.tags["COMM::eng"] = COMM(encoding=3, lang="eng", desc="", text=comment)
+            audio.tags["COMM::eng"] = COMM(encoding=1, lang="eng", desc="", text=normalize_latin_accents(comment))
         audio.save()
 
 
@@ -575,6 +616,7 @@ def main():
             exact_key = meta["artist"].strip().lower()
             if exact_key in artist_exact_map:
                 new_artist = artist_exact_map[exact_key]
+            new_artist = normalize_latin_accents(new_artist)
             new_genre = (r.get("genre") or "").strip()
             if new_genre not in ALLOWED_GENRES:
                 new_genre = meta["genre"] or "Main Stream"
@@ -583,18 +625,22 @@ def main():
             ai_year = raw_year if re.fullmatch(r"\d{4}", raw_year) else ""
             final_year = meta["year"] or ai_year
 
-            merged_group = merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip())
+            merged_group = normalize_latin_accents(merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip()))
             ai_comment = (r.get("comment") or "").strip()
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:
                 ai_comment = merge_comma_tags(trans_genre, ai_comment)
-            merged_comment = merge_comma_tags(meta["comment"], ai_comment)
+            merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
 
             new_title = ""
             if new_genre == "Transition":
-                formatted_title = format_transition_title(meta["title"], fpath.name)
+                formatted_title = normalize_latin_accents(format_transition_title(meta["title"], fpath.name))
                 if formatted_title and formatted_title != meta["title"]:
                     new_title = formatted_title
+            elif meta["title"]:
+                norm_title = normalize_latin_accents(meta["title"])
+                if norm_title != meta["title"]:
+                    new_title = norm_title
 
             if isinstance(r.get("new_hashtags"), list):
                 batch_new_tags.extend(r["new_hashtags"])

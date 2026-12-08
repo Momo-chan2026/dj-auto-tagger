@@ -27,7 +27,7 @@ from pathlib import Path
 
 try:
     from mutagen import File as MutagenFile
-    from mutagen.id3 import ID3, TPE1, TCON, TIT1, COMM, TDRC
+    from mutagen.id3 import ID3, TIT2, TPE1, TCON, TIT1, COMM, TDRC
     from mutagen.mp4 import MP4
     from mutagen.aiff import AIFF
 except ImportError:
@@ -39,7 +39,7 @@ ALLOWED_GENRES = [
     "Dance", "House", "Transition", "Bachata", "Salsa", "Reggae", "Afrobeats",
     "K-Pop", "EDM", "Guaracha", "J Rap", "Dancehall", "J-Pop",
     "Latin Pop", "Latin House", "Rock", "Moombahton", "Sound Effect", "Chacha",
-    "Funki", "Latin Afro", "Holiday", "French", "Spanish Reggae", "Disco",
+    "Funki", "Latin Afro", "French", "Spanish Reggae", "Disco",
     "Dembow", "Latin Trap", "Soca", "World", "Spanish Rap", "Soundtrack",
     "Kids", "Instrumental", "Jazz"
 ]
@@ -129,7 +129,9 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
 2. genre:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
-   - 洋楽ポップス・Top40系の楽曲は「Pop」ではなく必ず「Main Stream」にしてください。
+   - 洋楽ポップス・Top40系の純粋なポップ楽曲は「Pop」ではなく「Main Stream」にしてください。ただし、Hip Hop や R & B ベースのクロスオーバー曲（例: Arizona Zervas「ROXANNE」など）は無理に「Main Stream」にせず、土台のジャンル（「Hip Hop」や「R & B」）を選び、ポップ要素があれば grouping に `#Pop` を付けてください。
+   - **Transition ジャンルの特別ルール**:
+     - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
    - **日本のアーティストの特別ルール**:
      - 子供向けの曲（`Kids`）以外は、必ず **`J Rap`** または **`J-Pop`** のどちらかに分類してください（他の洋楽ジャンルには入れない）。
      - **J Rap**: 日本語のヒップホップ・R&B・レゲエが対象。
@@ -155,15 +157,15 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
      国タグ例: [CUB🇨🇺], [VEZ🇻🇪], [PER🇵🇪], [COL🇨🇴], [PR🇵🇷], [MEX🇲🇽], [BRZ🇧🇷], [PAN🇵🇦], [PR🇵🇷NY🗽], [DOM🇩🇴]
      サブジャンル例: Dura, Romantica
    - 分からなければ空文字 "" にしてください。
-4. comment:
+5. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
    - ※サンプリング元ネタの自動記載は誤判定防止のため行いません（元ネタは書かないでください）。
-   - 雰囲気絵文字を当てはまるものだけ記載:
-     🌱 (若者曲・トレンド系)
-     🍑 (TwerkやPerreoなどお尻振る系・セクシー系)
-     ✂️ (イントロ印象的 / カットイン向き)
-     ☀️ (明るい・晴れやか)
-     ⛅️ (ゆるい・チル系)
+   - **雰囲気絵文字は厳格に精査し、100%明確に当てはまる場合だけ記載してください（迷ったら必ず付けない・全曲に付ける必要はありません。当てはまるものがなければ空文字 `""` にしてください。最大1〜2個まで）**:
+     - `🌱`: TikTok等での最新バイラル曲・Z世代/若者向けトレンド曲と明確に分かるもののみ（定番曲・過去曲には付けない）
+     - `🍑`: TwerkやPerreoなど、明確にお尻を振る系・セクシーなフロア曲のみ
+     - `✂️`: 曲構成上、明確にカットイン向き（冒頭の決めフレーズやアカペラ/ブレイク等が特徴的）な場合のみ（通常のIntro Editや普通の曲には付けない）
+     - `☀️`: 明確に太陽・夏・底抜けに明るく晴れやかな曲のみ（切ない曲・ダークな曲・普通のアップテンポには付けない）
+     - `⛅️`: 明確にメロウ・チル・レイドバックしたゆるい曲のみ
    - 不明な項目を無理に捏造しないでください。
 
 【出力JSON形式】
@@ -173,9 +175,10 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
     "title": "曲名",
     "artist_en": "English Artist Name",
     "genre": "許可リストから1つ",
+    "transition_genre": "",
     "year": "2024",
     "grouping": "#Tag1, #Tag2",
-    "comment": "☀️, ✂️",
+    "comment": "",
     "new_hashtags": []
   }}
 ]
@@ -193,6 +196,35 @@ def clean_title_for_lookup(raw_title: str, filename: str) -> str:
     cleaned = re.sub(r"\s*-\s*(?:intro|outro|dirty|clean|extended|quick\s*hit|short\s*edit).*$", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -_")
     return cleaned or base
+
+
+TRANSITION_BPM_RE = re.compile(
+    r"(?<![\d.])(\d{2,3})\s*(?:bpm)?\s*[-–~→/]\s*(\d{2,3})\s*(?:bpm)?(?![\d.])",
+    re.IGNORECASE,
+)
+
+
+def format_transition_title(raw_title: str, filename: str) -> str:
+    base = (raw_title or Path(filename).stem).strip()
+    if not base:
+        return base
+    for m in TRANSITION_BPM_RE.finditer(base):
+        b1, b2 = int(m.group(1)), int(m.group(2))
+        if 50 <= b1 <= 220 and 50 <= b2 <= 220 and b1 != b2:
+            bpm_prefix = f"{b1}-{b2}"
+            before = base[:m.start()]
+            after = base[m.end():]
+            rest = (before + " " + after)
+            rest = re.sub(r"([(\[])\s+", r"\1", rest)
+            rest = re.sub(r"\s+([)\]])", r"\1", rest)
+            rest = re.sub(r"\(\s*\)|\[\s*\]", "", rest)
+            rest = re.sub(r"\(\s*[-–/,:;]+\s*", "(", rest)
+            rest = re.sub(r"\s*[-–/,:;]+\s*\)", ")", rest)
+            rest = re.sub(r"\[\s*[-–/,:;]+\s*", "[", rest)
+            rest = re.sub(r"\s*[-–/,:;]+\s*\]", "]", rest)
+            rest = re.sub(r"\s{2,}", " ", rest).strip(" -–/,:;")
+            return f"{bpm_prefix} {rest}".strip() if rest else bpm_prefix
+    return base
 
 
 def read_audio_meta(path: Path) -> dict:
@@ -333,13 +365,15 @@ def merge_comma_tags(existing: str, incoming: str) -> str:
     return ", ".join(parts)
 
 
-def write_audio_meta(path: Path, artist_en: str, genre: str, year: str, grouping: str, comment: str):
+def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, year: str, grouping: str, comment: str):
     ext = path.suffix.lower()
     if ext == ".mp3":
         try:
             tags = ID3(path)
         except Exception:
             tags = ID3()
+        if new_title:
+            tags["TIT2"] = TIT2(encoding=3, text=new_title)
         if artist_en:
             tags["TPE1"] = TPE1(encoding=3, text=artist_en)
         if genre:
@@ -359,6 +393,8 @@ def write_audio_meta(path: Path, artist_en: str, genre: str, year: str, grouping
         audio = MP4(path)
         if audio.tags is None:
             audio.add_tags()
+        if new_title:
+            audio.tags["\xa9nam"] = [new_title]
         if artist_en:
             audio.tags["\xa9ART"] = [artist_en]
         if genre:
@@ -375,6 +411,8 @@ def write_audio_meta(path: Path, artist_en: str, genre: str, year: str, grouping
         audio = AIFF(path)
         if audio.tags is None:
             audio.add_tags()
+        if new_title:
+            audio.tags["TIT2"] = TIT2(encoding=3, text=new_title)
         if artist_en:
             audio.tags["TPE1"] = TPE1(encoding=3, text=artist_en)
         if genre:
@@ -546,12 +584,25 @@ def main():
             final_year = meta["year"] or ai_year
 
             merged_group = merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip())
-            merged_comment = merge_comma_tags(meta["comment"], (r.get("comment") or "").strip())
+            ai_comment = (r.get("comment") or "").strip()
+            trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
+            if trans_genre:
+                ai_comment = merge_comma_tags(trans_genre, ai_comment)
+            merged_comment = merge_comma_tags(meta["comment"], ai_comment)
+
+            new_title = ""
+            if new_genre == "Transition":
+                formatted_title = format_transition_title(meta["title"], fpath.name)
+                if formatted_title and formatted_title != meta["title"]:
+                    new_title = formatted_title
+
             if isinstance(r.get("new_hashtags"), list):
                 batch_new_tags.extend(r["new_hashtags"])
 
             entry_num = len(entries) + 1
             print(f"  [{entry_num}] ✓ {fpath.name}")
+            if new_title:
+                print(f"    Title  : {meta['title']} -> {new_title}")
             print(f"    Artist : {meta['artist']} -> {new_artist}")
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
             print(f"    Group  : {merged_group}")
@@ -560,6 +611,7 @@ def main():
             entries.append({
                 "fpath": fpath,
                 "meta": meta,
+                "new_title": new_title,
                 "new_artist": new_artist,
                 "new_genre": new_genre,
                 "final_year": final_year,
@@ -626,17 +678,17 @@ def main():
         fpath = e["fpath"]
         meta = e["meta"]
         if args.review:
-            planned_writes.append((fpath, e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"]))
+            planned_writes.append((fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"]))
         elif not args.dry_run:
-            write_audio_meta(fpath, e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"])
+            write_audio_meta(fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"])
         log_rows.append([
-            fpath.name, meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"]
+            fpath.name, meta["title"], e["new_title"] or meta["title"], meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"]
         ])
 
     log_path = target_dir / "tag_log.csv"
     with log_path.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["Filename", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment"])
+        writer.writerow(["Filename", "OldTitle", "NewTitle", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment"])
         writer.writerows(log_rows)
 
     print(f"\nテスト解析完了！ログを保存しました: {log_path}")
@@ -666,11 +718,11 @@ def main():
 
         if should_apply:
             applied_count = 0
-            for idx, (fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment) in enumerate(planned_writes, start=1):
+            for idx, (fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment) in enumerate(planned_writes, start=1):
                 if idx in skip_indices:
                     print(f"  [スキップ] [{idx}] {fpath.name}")
                     continue
-                write_audio_meta(fpath, new_artist, new_genre, year_to_write, merged_group, merged_comment)
+                write_audio_meta(fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment)
                 applied_count += 1
             print(f"\n✅ {applied_count}曲の本番反映が完了しました！（スキップ: {len(skip_indices)}曲）そのまま iTunes に入れられます。")
         else:

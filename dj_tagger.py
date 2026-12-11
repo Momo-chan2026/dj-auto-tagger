@@ -235,6 +235,45 @@ def format_transition_title(raw_title: str, filename: str) -> str:
     return base
 
 
+def normalize_valid_year(val) -> str:
+    """タグやAI応答から受け取った年表記を、妥当な4桁西暦（19xx / 20xx）に正規化する。
+
+    NoteBurner等の変換ツールはリリース年を "0" で書き込むことがあり、
+    そのまま扱うと「Year: 0」になったりAIの推定年が無視されたりする。
+    "0" / "0000" / "201" / 空文字 などは無効として "" を返す（Python 3.9 互換）。
+    """
+    if val is None:
+        return ""
+    s = str(val).strip()
+    if not s:
+        return ""
+    leading = s[:4]
+    if re.fullmatch(r"(19|20)\d{2}", leading):
+        return leading
+    m = re.search(r"(?<!\d)((?:19|20)\d{2})(?!\d)", s)
+    if m:
+        return m.group(1)
+    return ""
+
+
+def _existing_id3_year(tags) -> str:
+    """ID3（MP3 / AIFF）の TDRC / TYER から、妥当な4桁西暦だけを取り出す。"""
+    if not tags:
+        return ""
+    for key in ("TDRC", "TYER"):
+        try:
+            if key not in tags:
+                continue
+            texts = getattr(tags[key], "text", None) or []
+        except Exception:
+            continue
+        if texts:
+            val = normalize_valid_year(texts[0])
+            if val:
+                return val
+    return ""
+
+
 def read_audio_meta(path: Path) -> dict:
     ext = path.suffix.lower()
     title = ""
@@ -257,10 +296,7 @@ def read_audio_meta(path: Path) -> dict:
                     artist = str(audio.tags["TPE1"].text[0])
                 if "TCON" in audio.tags:
                     genre = str(audio.tags["TCON"].text[0])
-                if "TDRC" in audio.tags:
-                    year = str(audio.tags["TDRC"].text[0])[:4]
-                elif "TYER" in audio.tags:
-                    year = str(audio.tags["TYER"].text[0])[:4]
+                year = _existing_id3_year(audio.tags)
                 if "TIT1" in audio.tags:
                     grouping = str(audio.tags["TIT1"].text[0])
                 for k, v in audio.tags.items():
@@ -275,7 +311,7 @@ def read_audio_meta(path: Path) -> dict:
                 title = (audio.tags.get("\xa9nam") or [""])[0]
                 artist = (audio.tags.get("\xa9ART") or [""])[0]
                 genre = (audio.tags.get("\xa9gen") or [""])[0]
-                year = str((audio.tags.get("\xa9day") or [""])[0])[:4]
+                year = normalize_valid_year((audio.tags.get("\xa9day") or [""])[0])
                 grouping = (audio.tags.get("\xa9grp") or [""])[0]
                 comment = (audio.tags.get("\xa9cmt") or [""])[0]
         elif ext in {".aiff", ".aif"}:
@@ -289,10 +325,7 @@ def read_audio_meta(path: Path) -> dict:
                     artist = str(audio.tags["TPE1"].text[0])
                 if "TCON" in audio.tags:
                     genre = str(audio.tags["TCON"].text[0])
-                if "TDRC" in audio.tags:
-                    year = str(audio.tags["TDRC"].text[0])[:4]
-                elif "TYER" in audio.tags:
-                    year = str(audio.tags["TYER"].text[0])[:4]
+                year = _existing_id3_year(audio.tags)
                 if "TIT1" in audio.tags:
                     grouping = str(audio.tags["TIT1"].text[0])
                 for k, v in audio.tags.items():
@@ -472,7 +505,11 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
         if genre:
             tags["TCON"] = TCON(encoding=1, text=genre)
-        if year and "TDRC" not in tags and "TYER" not in tags:
+        if year and not _existing_id3_year(tags):
+            # 既存の年が "0" など無効な場合は、古い無効値を消してから正しい年で上書きする
+            for k in ("TDRC", "TYER"):
+                if k in tags:
+                    del tags[k]
             tags["TDRC"] = TDRC(encoding=1, text=year)
         if grouping:
             tags["TIT1"] = TIT1(encoding=1, text=normalize_latin_accents(grouping))
@@ -496,8 +533,15 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             audio.tags["\xa9ART"] = [normalize_latin_accents(artist_en)]
         if genre:
             audio.tags["\xa9gen"] = [genre]
-        if year and not audio.tags.get("\xa9day"):
-            audio.tags["\xa9day"] = [year]
+        if year:
+            # 既存の年が "0" など無効な場合だけ上書き（有効な西暦は温存）
+            existing_year = ""
+            try:
+                existing_year = normalize_valid_year((audio.tags.get("\xa9day") or [""])[0])
+            except (IndexError, TypeError):
+                existing_year = ""
+            if not existing_year:
+                audio.tags["\xa9day"] = [year]
         if grouping:
             audio.tags["\xa9grp"] = [normalize_latin_accents(grouping)]
         if comment:
@@ -515,7 +559,11 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             audio.tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
         if genre:
             audio.tags["TCON"] = TCON(encoding=1, text=genre)
-        if year and "TDRC" not in audio.tags and "TYER" not in audio.tags:
+        if year and not _existing_id3_year(audio.tags):
+            # 既存の年が "0" など無効な場合は、古い無効値を消してから正しい年で上書きする
+            for k in ("TDRC", "TYER"):
+                if k in audio.tags:
+                    del audio.tags[k]
             audio.tags["TDRC"] = TDRC(encoding=1, text=year)
         if grouping:
             audio.tags["TIT1"] = TIT1(encoding=1, text=normalize_latin_accents(grouping))
@@ -678,9 +726,9 @@ def main():
             if new_genre not in ALLOWED_GENRES:
                 new_genre = meta["genre"] or "Main Stream"
 
-            raw_year = str(r.get("year") or "").strip()
-            ai_year = raw_year if re.fullmatch(r"\d{4}", raw_year) else ""
-            final_year = meta["year"] or ai_year
+            ai_year = normalize_valid_year(r.get("year"))
+            meta_year = normalize_valid_year(meta["year"])
+            final_year = meta_year or ai_year
 
             merged_group = normalize_latin_accents(merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip()))
             ai_comment = (r.get("comment") or "").strip()
@@ -719,7 +767,7 @@ def main():
                 "new_artist": new_artist,
                 "new_genre": new_genre,
                 "final_year": final_year,
-                "year_to_write": final_year if not meta["year"] else "",
+                "year_to_write": final_year if not meta_year else "",
                 "merged_group": merged_group,
                 "merged_comment": merged_comment,
             })

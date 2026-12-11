@@ -2,7 +2,7 @@
 cd "$(dirname "$0")" || exit 1
 echo "=== DJ Tomomy 自動タグ付け実行 ==="
 
-# --- GitHubで配布している場合：実行のたびに最新版を取り込む ---
+# --- GitHubで配布している場合：起動時に1回だけ最新版を取り込む ---
 if [ -d ".git" ]; then
   echo "最新版を確認中..."
   TAGDB_BACKUP=""
@@ -35,27 +35,62 @@ if [ -d ".git" ]; then
   echo ""
 fi
 
+# --- 起動時に1回だけ：音声試聴用ツールの確認 ---
 if ! command -v ffmpeg >/dev/null 2>&1 && ! python3 -c "import imageio_ffmpeg" >/dev/null 2>&1; then
   echo "音声試聴用のツール (imageio-ffmpeg) を初回のみ導入しています..."
   python3 -m pip install --user --quiet imageio-ffmpeg || true
 fi
 
-echo "タグ付けしたい曲が入ったフォルダを、このウィンドウにドラッグ＆ドロップして Enter を押してください："
-read -r FOLDER_PATH
-FOLDER_PATH="${FOLDER_PATH%\"}"
-FOLDER_PATH="${FOLDER_PATH#\"}"
-FOLDER_PATH="${FOLDER_PATH%\'}"
-FOLDER_PATH="${FOLDER_PATH#\'}"
-FOLDER_PATH=$(echo "$FOLDER_PATH" | sed 's/\\ / /g' | xargs)
+# --- このウィンドウを閉じずに、何フォルダでも続けてタグ付けできる ---
+RUN_COUNT=0
+while true; do
+  if [ "$RUN_COUNT" -eq 0 ]; then
+    echo "タグ付けしたい曲が入ったフォルダを、このウィンドウにドラッグ＆ドロップして Enter を押してください（終了する場合はそのまま Enter または q）："
+  else
+    echo "------------------------------------------------------------"
+    echo "続けて別のフォルダをタグ付けする場合は、ドラッグ＆ドロップして Enter（終了はそのまま Enter または q）："
+  fi
 
-if [ -z "$FOLDER_PATH" ]; then
-  echo "フォルダが指定されませんでした。"
-  read -p "Enterキーで終了..."
-  exit 1
-fi
+  # 入力が閉じられた場合（Ctrl+D など）もエラーで止まらず終了する
+  if ! read -r INPUT; then
+    echo ""
+    echo "終了します。"
+    break
+  fi
 
-echo ""
-python3 dj_tagger.py "$FOLDER_PATH" --review
+  FOLDER_PATH="$INPUT"
+  FOLDER_PATH="${FOLDER_PATH%\"}"
+  FOLDER_PATH="${FOLDER_PATH#\"}"
+  FOLDER_PATH="${FOLDER_PATH%\'}"
+  FOLDER_PATH="${FOLDER_PATH#\'}"
+  FOLDER_PATH=$(echo "$FOLDER_PATH" | sed 's/\\ / /g' | xargs)
 
-echo ""
-read -p "Enterキーで終了..."
+  # 何も入れずに Enter、または q / Q で終了
+  case "$FOLDER_PATH" in
+    ""|q|Q)
+      echo "終了します。"
+      break
+      ;;
+  esac
+
+  # フォルダとして存在しない場合は、終了せずに次の入力待ちへ戻る
+  if [ ! -d "$FOLDER_PATH" ]; then
+    echo "フォルダが見つかりません： $FOLDER_PATH"
+    echo "パスを確認して、もう一度ドラッグ＆ドロップしてください。"
+    echo ""
+    RUN_COUNT=$((RUN_COUNT + 1))
+    continue
+  fi
+
+  echo ""
+  python3 dj_tagger.py "$FOLDER_PATH" --review
+  DJ_TAGGER_STATUS=$?
+
+  echo ""
+  if [ "$DJ_TAGGER_STATUS" -ne 0 ]; then
+    echo "（この回はエラーで終了しました。終了コード: $DJ_TAGGER_STATUS）"
+    echo "（原因を確認したうえで、このまま次のフォルダを指定しても大丈夫です）"
+  fi
+
+  RUN_COUNT=$((RUN_COUNT + 1))
+done

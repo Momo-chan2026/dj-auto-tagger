@@ -87,9 +87,10 @@
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
 
-5. コメント欄（雰囲気絵文字・Transition元ジャンル）
+5. コメント欄（雰囲気絵文字・Transition元ジャンル・Riddim）
    - 既存のコメントを残したまま、厳格に精査して明確に当てはまる場合のみ雰囲気絵文字（🌱 🍑 ✂️ ☀️ ⛅️）を追記（無理に全曲へ付けない）
    - `Transition` ジャンルの曲は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop` 等）もコメント欄へ追記
+   - `Dancehall` / `Reggae` の曲は、Riddim名が100%確実に分かる場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（不明・オリジナル曲は書かない、`Riddim` の二重表記は自動整形）
 
 6. GitHub 自動アップデート
    - `2_run_tagger.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得

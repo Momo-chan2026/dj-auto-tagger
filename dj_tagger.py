@@ -169,6 +169,11 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
      - `✂️`: 曲構成上、明確にカットイン向き（冒頭の決めフレーズやアカペラ/ブレイク等が特徴的）な場合のみ（通常のIntro Editや普通の曲には付けない）
      - `☀️`: 明確に太陽・夏・底抜けに明るく晴れやかな曲のみ（切ない曲・ダークな曲・普通のアップテンポには付けない）
      - `⛅️`: 明確にメロウ・チル・レイドバックしたゆるい曲のみ
+   - **Dancehall / Reggae の Riddim 名**:
+     - `genre` が `Dancehall` または `Reggae` の曲で、その曲が使っている Riddim（リディム）名が **100%確信をもって分かる場合のみ**、`Diwali Riddim` のように「〇〇 Riddim」の形で記載してください（例: `Diwali Riddim`, `Coolie Riddim`, `Bam Bam Riddim`）。
+     - Riddim 名が少しでも不確かな場合・オリジナルの単発曲・リディム未使用曲は **書かないでください**（推測・捏造は禁止）。
+     - 書く場合も `Riddim` を二重にせず「〇〇 Riddim」で1つだけにし、他の絵文字やタグがあるときは `, ` で繋いでください。
+     - `Dancehall` / `Reggae` 以外のジャンルには Riddim を書かないでください。
    - 不明な項目を無理に捏造しないでください。
 
 【出力JSON形式】
@@ -393,6 +398,56 @@ def merge_comma_tags(existing: str, incoming: str) -> str:
             if s and s not in seen:
                 seen.add(s)
                 parts.append(s)
+    return ", ".join(parts)
+
+
+RIDDIM_RE = re.compile(r"\briddim\b", re.IGNORECASE)
+RIDDIM_RUN_RE = re.compile(r"(?:\s*\briddim\b)+", re.IGNORECASE)
+RIDDIM_ONLY_RE = re.compile(r"^\s*riddim\s*$", re.IGNORECASE)
+RIDDIM_GENRES = ("Dancehall", "Reggae")
+
+
+def _collapse_riddim_run(match) -> str:
+    """連続した `Riddim` の繰り返しを1つにまとめる（最初の表記の大文字小文字を残す）。"""
+    text = match.group(0)
+    tokens = re.findall(r"\briddim\b", text, re.IGNORECASE)
+    if len(tokens) <= 1:
+        return text
+    leading = text[:len(text) - len(text.lstrip())]
+    return leading + tokens[0]
+
+
+def normalize_riddim_comment(comment: str, genre: str) -> str:
+    """Dancehall / Reggae の Riddim 名をコメント欄用に整形する。
+
+    - `Diwali Riddim Riddim` のような二重表記を `Diwali Riddim` に直す
+    - 同じ Riddim の重複記載を1つにまとめる（大文字小文字は区別しない）
+    - Dancehall / Reggae 以外のジャンルに付いた Riddim は誤判定防止のため外す
+    """
+    if not comment or not RIDDIM_RE.search(comment):
+        return comment
+    is_riddim_genre = (genre or "").strip() in RIDDIM_GENRES
+    parts = []
+    seen = set()
+    for raw in comment.split(","):
+        item = raw.strip()
+        if not item:
+            continue
+        if RIDDIM_RE.search(item):
+            if not is_riddim_genre:
+                continue
+            item = RIDDIM_RUN_RE.sub(_collapse_riddim_run, item).strip()
+            if RIDDIM_ONLY_RE.match(item):
+                continue
+            key = item.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            parts.append(item)
+            continue
+        if item not in seen:
+            seen.add(item)
+            parts.append(item)
     return ", ".join(parts)
 
 
@@ -632,6 +687,7 @@ def main():
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:
                 ai_comment = merge_comma_tags(trans_genre, ai_comment)
+            ai_comment = normalize_riddim_comment(ai_comment, new_genre)
             merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
 
             new_title = ""
@@ -714,8 +770,9 @@ def main():
                         e["new_genre"] = re_genre
                     else:
                         print(f"  [実音確認OK] [{entry_idx + 1}] {e['fpath'].name}: {e['new_genre']} のまま")
+                    re_comment = normalize_riddim_comment((r.get("comment") or "").strip(), e["new_genre"])
                     e["merged_group"] = merge_comma_tags(e["merged_group"], (r.get("grouping") or "").strip())
-                    e["merged_comment"] = merge_comma_tags(e["merged_comment"], (r.get("comment") or "").strip())
+                    e["merged_comment"] = merge_comma_tags(e["merged_comment"], re_comment)
 
             if a_start + audio_batch_size < len(latin_trap_indices):
                 time.sleep(args.sleep)

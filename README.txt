@@ -54,6 +54,11 @@
    - 音声試聴によるリズム・雰囲気判定（2段階方式）:
      ・まず全曲をテキスト情報で高速解析し、ジャンルが `Latin Trap` と判定された曲のみ、サビ付近30秒（45秒目〜、短い曲は中盤）をモノラル64kbps MP3で切り出してGeminiに聴かせ、Dembow（Reggaeton）かトラップビート（Latin Trap）かを実音で再判定
      ・Macに `ffmpeg` / `imageio-ffmpeg` がない場合は `2_run_tagger.command` 起動時に自動導入（実音再確認をスキップしたい場合は `--no-audio`）
+   - Riddim名のGoogle検索裏取り（2026-12-11〜）:
+     ・`Dancehall` / `Reggae` と判定された曲のみ、2段階目で Gemini の Google検索（Search Grounding）を使い、その曲の使用Riddimを検索で確認
+     ・検索結果に明確な記載があり、実際に検索が行われた（groundingMetadata あり）場合だけコメント欄へ `〇〇 Riddim` を追記（`NONE`・未確認・検索失敗時は追記しない／記憶任せの判定には戻さない）
+     ・通常解析AIにはRiddim名を書かせない（記憶だけの誤ったRiddim名の大量発生を防ぐため）
+     ・1曲ごとに1.5秒待機（`--riddim-sleep` で変更）。429/503はリトライし、検索に対応しないモデル（400等）は警告のみでその曲のRiddimを空にする（バッチは止まらない）。検索自体をスキップしたい場合は `--no-riddim-search`
 
 2. アーティスト名・曲名・リリース年
    - アーティスト名:
@@ -92,7 +97,7 @@
 5. コメント欄（雰囲気絵文字・Transition元ジャンル・Riddim）
    - 既存のコメントを残したまま、厳格に精査して明確に当てはまる場合のみ雰囲気絵文字（🌱 🍑 ✂️ ☀️ ⛅️）を追記（無理に全曲へ付けない）
    - `Transition` ジャンルの曲は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop` 等）もコメント欄へ追記
-   - `Dancehall` / `Reggae` の曲は、Riddim名が100%確実に分かる場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（不明・オリジナル曲は書かない、`Riddim` の二重表記は自動整形）
+   - `Dancehall` / `Reggae` の曲の Riddim 名は、AIの記憶では書かず、2段階目の Google 検索で確認できた場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（確認できなければ書かない、`Riddim` の二重表記は自動整形）。検索で確定した Riddim は、既存コメント内の Riddim 表記と入れ替え（二重記載は残さない）
 
 6. GitHub 自動アップデート
    - `2_run_tagger.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得
@@ -107,3 +112,4 @@
      Gemini 単体（検索なし）の記憶ベースでは、曲名が同じだけの別曲を誤って元ネタと記載するケースが発生したため（例: 清水翔太「My Boo」を Ghost Town DJ's「My Boo」と誤判定）。
    - 理由②（制限・コスト面）:
      精度担保のために Gemini の Google Search Grounding（リアルタイムWeb検索）を有効にしたところ、無料枠のレート制限（HTTP 429）に頻繁に引っかかり待機が長時間化。また有料枠（従量課金）で検索を使うと1リクエストあたり数円の検索コストがかかるため、コストと安定性を優先して Google検索連携およびサンプリング元ネタの自動記載を見送った。
+   - ※例外（2026-12-11〜）: `Dancehall` / `Reggae` の Riddim 名だけは、記憶ベースの誤判定が多発したため Google検索（Search Grounding）による裏取りを採用（検索で確認できなければ記載しない・1曲ごとに1.5秒待機でレート制限を回避）。この曲数は Dancehall/Reggae に限られるためコスト・待機は限定的。

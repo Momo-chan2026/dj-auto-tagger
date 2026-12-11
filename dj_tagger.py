@@ -169,11 +169,10 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
      - `✂️`: 曲構成上、明確にカットイン向き（冒頭の決めフレーズやアカペラ/ブレイク等が特徴的）な場合のみ（通常のIntro Editや普通の曲には付けない）
      - `☀️`: 明確に太陽・夏・底抜けに明るく晴れやかな曲のみ（切ない曲・ダークな曲・普通のアップテンポには付けない）
      - `⛅️`: 明確にメロウ・チル・レイドバックしたゆるい曲のみ
-   - **Dancehall / Reggae の Riddim 名**:
-     - `genre` が `Dancehall` または `Reggae` の曲で、その曲が使っている Riddim（リディム）名が **100%確信をもって分かる場合のみ**、`Diwali Riddim` のように「〇〇 Riddim」の形で記載してください（例: `Diwali Riddim`, `Coolie Riddim`, `Bam Bam Riddim`）。
-     - Riddim 名が少しでも不確かな場合・オリジナルの単発曲・リディム未使用曲は **書かないでください**（推測・捏造は禁止）。
-     - 書く場合も `Riddim` を二重にせず「〇〇 Riddim」で1つだけにし、他の絵文字やタグがあるときは `, ` で繋いでください。
-     - `Dancehall` / `Reggae` 以外のジャンルには Riddim を書かないでください。
+   - **Dancehall / Reggae の Riddim 名は、この通常解析では絶対に書かないでください**:
+     - Riddim（リディム）名は記憶から書かず、`comment` には入れずに必ず空のままにしてください（Riddim 名は後段の Google 検索による裏取りでのみ追記します）。
+     - 推測・記憶だけでの Riddim 名の回答は禁止です（誤った Riddim 名を大量に書いてしまう原因になります）。
+     - `Dancehall` / `Reggae` 以外のジャンルにも Riddim を書かないでください。
    - 不明な項目を無理に捏造しないでください。
 
 【出力JSON形式】
@@ -484,6 +483,120 @@ def normalize_riddim_comment(comment: str, genre: str) -> str:
     return ", ".join(parts)
 
 
+def strip_riddim_from_comment(comment: str) -> str:
+    """コメント欄から Riddim 表記だけを取り除く（検索で確定した Riddim に入れ替えるため）。"""
+    if not comment or not RIDDIM_RE.search(comment):
+        return comment
+    parts = []
+    for raw in comment.split(","):
+        item = raw.strip()
+        if not item or RIDDIM_RE.search(item):
+            continue
+        parts.append(item)
+    return ", ".join(parts)
+
+
+RIDDIM_SEARCH_PROMPT = (
+    "あなたはレゲエ / ダンスホールのディスクガイド編集者です。"
+    "与えられたアーティスト名と曲名から、Google 検索を使ってその曲が使っている Riddim（リディム）名を調べ、結果を1行だけで返してください。\n"
+    "・検索結果に明確な記載がある場合のみ `RIDDIM: ○○ Riddim` の形式で答える\n"
+    "・検索結果で確実に確認できない場合や、オリジナルの単発曲・リディム未使用曲の場合は必ず `RIDDIM: NONE` と答える\n"
+    "・推測や記憶だけでの回答は禁止（根拠のない名前は書かない）\n"
+    "・説明・前置き・箇条書きは書かず、`RIDDIM:` で始まる1行だけを返す"
+)
+
+RIDDIM_ANSWER_RE = re.compile(r"RIDDIM\s*[:：]\s*([^\n]+)", re.IGNORECASE)
+RIDDIM_NONE_RE = re.compile(r"^(?:none|unknown|n/?a|不明|なし)(?:\b|$)", re.IGNORECASE)
+RIDDIM_SEARCH_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash")
+
+
+def _clean_riddim_answer(text: str) -> str:
+    """検索の応答テキストから `RIDDIM: ○○ Riddim` の名前部分を取り出す（NONE・未記載は ""）。"""
+    m = RIDDIM_ANSWER_RE.search(text or "")
+    if not m:
+        return ""
+    ans = m.group(1).strip().strip("*`\"'“”「」『』 ").strip("。.、 ")
+    if not ans or RIDDIM_NONE_RE.match(ans):
+        return ""
+    ans = re.sub(r"\s+", " ", ans)
+    ans = RIDDIM_RUN_RE.sub(_collapse_riddim_run, ans).strip()
+    if not RIDDIM_RE.search(ans):
+        ans = f"{ans} Riddim"
+    return ans
+
+
+def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str) -> str:
+    """Google 検索（Gemini の Google Search Grounding）で Riddim 名を裏取りする。
+
+    - 検索結果に明確な記載があり、実際に検索が行われた（groundingMetadata がある）場合のみ
+      `〇〇 Riddim` を返す。`NONE`・未記載・検索メタデータなしは "" を返す。
+    - API が 400/403/404/429 等で失敗したときもバッチ全体を落とさず、警告のみで "" を返す
+      （記憶任せにフォールバックしない）。
+    """
+    artist = (artist or "").strip()
+    title = (title or "").strip()
+    if not artist or not title:
+        return ""
+
+    body = {
+        "system_instruction": {"parts": [{"text": RIDDIM_SEARCH_PROMPT}]},
+        "contents": [{"parts": [{"text": f"アーティスト: {artist}\n曲名: {title}"}]}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"temperature": 0.0},
+        # ※ responseMimeType: "application/json" は google_search と併用すると 400 になるため設定しない
+    }
+    label = f"{artist} - {title}"
+    candidates = [model] + [m for m in RIDDIM_SEARCH_MODELS if m != model]
+    last_err = ""
+
+    for m in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
+        for attempt in range(2):
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode("utf-8", errors="replace").strip()
+                last_err = f"Gemini API HTTP {e.code} ({m}): {detail}"
+                if e.code in (429, 500, 503):
+                    wait_s = 5 * (attempt + 1)
+                    print(f"  [Riddim検索/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
+                    time.sleep(wait_s)
+                    continue
+                print(f"  [Riddim検索スキップ] {label}: 検索APIが使えないため Riddim は記録しません（{last_err[:160]}）")
+                return ""
+            except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
+                last_err = f"通信タイムアウト/エラー ({m}): {e}"
+                wait_s = 3 * (attempt + 1)
+                print(f"  [Riddim検索/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
+                time.sleep(wait_s)
+                continue
+
+            cand = (data.get("candidates") or [{}])[0] or {}
+            grounding = cand.get("groundingMetadata") or {}
+            searched = bool(grounding.get("groundingChunks") or grounding.get("webSearchQueries"))
+            parts = (cand.get("content") or {}).get("parts") or []
+            text = "".join(p.get("text", "") for p in parts)
+            answer = _clean_riddim_answer(text)
+            if not searched:
+                # 検索が実際に行われていない＝記憶だけの回答なので採用しない
+                if answer:
+                    print(f"  [Riddim検索] {label}: 検索結果の裏付けがないため採用しません（{answer}）")
+                return ""
+            return answer
+        print(f"  [Riddim検索/モデル切替] {m} から別モデルへ切り替えます...")
+
+    if last_err:
+        print(f"  [Riddim検索スキップ] {label}: 検索に失敗したため Riddim は記録しません（{last_err[:160]}）")
+    return ""
+
+
 def _normalize_id3_frames(tags):
     for key, frame in list(tags.items()):
         if hasattr(frame, "encoding") and hasattr(frame, "text") and isinstance(frame.text, list):
@@ -653,6 +766,8 @@ def main():
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
     parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
     parser.add_argument("--no-audio", action="store_true", help="音声試聴によるLatin Trap再確認をスキップする")
+    parser.add_argument("--no-riddim-search", action="store_true", help="Dancehall/ReggaeのRiddim名をGoogle検索で裏取りする処理をスキップする")
+    parser.add_argument("--riddim-sleep", type=float, default=1.5, help="Riddim検索の曲間待機秒数 (既定: 1.5秒)")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
     args = parser.parse_args()
@@ -685,7 +800,8 @@ def main():
     audio_enabled = bool(ffmpeg_exe)
     batch_size = args.batch_size
     audio_label = "ON (Latin Trapのみ30秒試聴で再確認)" if audio_enabled else "OFF (テキスト情報のみ)"
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label}")
+    riddim_label = "OFF (--no-riddim-search)" if args.no_riddim_search else "ON (Google検索で裏取り)"
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label} / Riddim検索: {riddim_label}")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
@@ -824,6 +940,29 @@ def main():
 
             if a_start + audio_batch_size < len(latin_trap_indices):
                 time.sleep(args.sleep)
+
+    riddim_indices = [i for i, e in enumerate(entries) if e["new_genre"] in RIDDIM_GENRES]
+    if args.no_riddim_search:
+        if riddim_indices:
+            print(f"\n🔎 --no-riddim-search のため、{len(riddim_indices)}曲の Riddim 検索はスキップします。")
+    elif riddim_indices:
+        print(f"\n🔎 Dancehall / Reggae と判定された {len(riddim_indices)}曲 の Riddim 名を Google 検索で裏取りします（記憶任せの判定は使わない）...")
+        for pos, entry_idx in enumerate(riddim_indices):
+            e = entries[entry_idx]
+            meta = e["meta"]
+            search_artist = e["new_artist"] or meta["artist"]
+            search_title = meta["clean_title"] or meta["title"]
+            found = lookup_riddim_with_search(api_key, args.model, search_artist, search_title)
+            verified = normalize_riddim_comment(found, e["new_genre"]) if found else ""
+            if verified:
+                # 検索で確定した Riddim を採用し、既存コメント内の Riddim 表記はそれに入れ替える
+                rest_comment = strip_riddim_from_comment(e["merged_comment"])
+                e["merged_comment"] = normalize_latin_accents(merge_comma_tags(rest_comment, verified))
+                print(f"  [Riddim検索] [{entry_idx + 1}] {meta['artist']} - {meta['title']}: {verified}（Comment: {e['merged_comment']}）")
+            else:
+                print(f"  [Riddim検索] [{entry_idx + 1}] {meta['artist']} - {meta['title']}: 検索で確認できず（Riddim は追記しません）")
+            if pos + 1 < len(riddim_indices):
+                time.sleep(max(0.5, args.riddim_sleep))
 
     log_rows = []
     planned_writes = []

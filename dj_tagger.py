@@ -156,6 +156,12 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
    - **Hip Hop ジャンルの必須ルール**:
      - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
+   - **クリスマスソングの必須ルール**:
+     - 英語のクリスマスソング（英語で歌われるクリスマス・ホリデー曲）の場合は、**必ず** `#Christmas` を `grouping` に含めてください。
+     - スペイン語のクリスマスソング（`Navidad` / `Villancico` など、ラテン・スペイン語圏のクリスマス曲）の場合は、**必ず** `#Navidad` を `grouping` に含めてください。
+     - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Latin Pop`、その他ラテン系 -> `World` など）。
+     - `#Christmas` / `#Navidad` は上の1〜3個の枠の中で、他のサブジャンルタグ（Hip Hopの地域タグや `#Pop` など）と併用して構いません（例: `#Christmas, #Pop`）。
+     - 英語・スペイン語以外（日本語など）のクリスマス曲は、今までどおり通常のジャンル・グループルール（`J-Pop` / `J Rap` など）に従ってください。
    - Salsaの場合は国タグとサブジャンルを入れてください:
      国タグ例: [CUB🇨🇺], [VEZ🇻🇪], [PER🇵🇪], [COL🇨🇴], [PR🇵🇷], [MEX🇲🇽], [BRZ🇧🇷], [PAN🇵🇦], [PR🇵🇷NY🗽], [DOM🇩🇴]
      サブジャンル例: Dura, Romantica

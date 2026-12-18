@@ -13,6 +13,7 @@ DJ Tomomy Mac Auto-Tagger
 import argparse
 import base64
 import csv
+import hashlib
 import json
 import os
 import re
@@ -48,6 +49,25 @@ ALLOWED_GENRES = [
 SUPPORTED_EXTS = {".mp3", ".m4a", ".aac", ".aiff", ".aif"}
 HASHTAGS_DB_PATH = Path(__file__).parent / "hashtags_db.csv"
 ARTIST_DICT_PATH = Path(__file__).parent / "artist_dict.csv"
+
+# --- 途中再開用の解析キャッシュ（2026-12-19〜） ---
+# 1バッチごとに解析結果を保存し、同じフォルダを再実行したときは Gemini を呼び直さず再利用する。
+CACHE_PATH = Path(__file__).parent / ".dj_tagger_cache.json"
+CACHE_VERSION = 1
+
+# --- Gemini API の混雑(429/503)・タイムアウト対策（2026-12-19〜） ---
+DEFAULT_MODEL = "gemini-3.8-flash"
+FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash")
+API_TIMEOUT_SEC = 120              # 1回のHTTP読み取りタイムアウト（秒）
+MODEL_COOLDOWN_429_SEC = 120        # 429(レート制限)を踏んだモデルを後回しにする秒数
+MODEL_COOLDOWN_TRANSIENT_SEC = 45   # 503/タイムアウトが続いたモデルを一時的に後回しにする秒数
+MAX_ATTEMPTS_PER_MODEL = 3          # 1モデルにつき1パスで試す最大回数
+MAX_TIMEOUT_RETRIES_PER_MODEL = 1   # タイムアウト時の同モデル再試行は1回まで
+SECOND_PASS_WAIT_SEC = 25           # 全モデルが失敗した後に長めに待って再挑戦する秒数
+CALL_TOTAL_DEADLINE_SEC = 240        # 1回の call_gemini で粘る最大時間（秒）
+BATCH_TOTAL_DEADLINE_SEC = 360       # 1バッチ（分割再試行込み）で粘る最大時間（秒）
+MIN_SPLIT_BATCH_SIZE = 2             # バッチ分割の下限（8→4→2。2曲でもだめならその曲は失敗扱い）
+MAX_CONSECUTIVE_BATCH_FAILURES = 2   # 全滅バッチがこの回数続いたら、残りは次回に回す
 
 
 def load_artist_dict() -> list[tuple[str, str]]:
@@ -531,13 +551,15 @@ def _clean_riddim_answer(text: str) -> str:
     return ans
 
 
-def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str) -> str:
+def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str,
+                              scheduler=None, timeout: float = 90) -> str:
     """Google 検索（Gemini の Google Search Grounding）で Riddim 名を裏取りする。
 
     - 検索結果に明確な記載があり、実際に検索が行われた（groundingMetadata がある）場合のみ
       `〇〇 Riddim` を返す。`NONE`・未記載・検索メタデータなしは "" を返す。
     - API が 400/403/404/429 等で失敗したときもバッチ全体を落とさず、警告のみで "" を返す
       （記憶任せにフォールバックしない）。
+    - scheduler を渡すと、429を踏んだモデルを後回しにした順番で試す。
     """
     artist = (artist or "").strip()
     title = (title or "").strip()
@@ -552,7 +574,12 @@ def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str)
         # ※ responseMimeType: "application/json" は google_search と併用すると 400 になるため設定しない
     }
     label = f"{artist} - {title}"
-    candidates = [model] + [m for m in RIDDIM_SEARCH_MODELS if m != model]
+    base_candidates = [model] + [m for m in RIDDIM_SEARCH_MODELS if m != model]
+    if scheduler is not None:
+        rank = {m: i for i, m in enumerate(scheduler.ordered())}
+        candidates = sorted(base_candidates, key=lambda m: rank.get(m, len(rank)))
+    else:
+        candidates = base_candidates
     last_err = ""
 
     for m in candidates:
@@ -565,24 +592,39 @@ def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str)
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 detail = e.read().decode("utf-8", errors="replace").strip()
                 last_err = f"Gemini API HTTP {e.code} ({m}): {detail}"
-                if e.code in (429, 500, 503):
-                    wait_s = 5 * (attempt + 1)
-                    print(f"  [Riddim検索/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
-                    time.sleep(wait_s)
-                    continue
+                if e.code == 429:
+                    if scheduler is not None:
+                        scheduler.mark_rate_limited(m)
+                    print(f"  [Riddim検索/モデル切替 HTTP 429] {m} はレート制限のため別モデルへ切り替えます...")
+                    break
+                if e.code in (500, 502, 503, 504):
+                    if attempt == 0:
+                        wait_s = 5
+                        print(f"  [Riddim検索/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
+                        time.sleep(wait_s)
+                        continue
+                    if scheduler is not None:
+                        scheduler.mark_cooldown(m, MODEL_COOLDOWN_TRANSIENT_SEC)
+                    print(f"  [Riddim検索/モデル切替 HTTP {e.code}] {m} が混み合っているため別モデルへ切り替えます...")
+                    break
                 print(f"  [Riddim検索スキップ] {label}: 検索APIが使えないため Riddim は記録しません（{last_err[:160]}）")
                 return ""
             except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
                 last_err = f"通信タイムアウト/エラー ({m}): {e}"
-                wait_s = 3 * (attempt + 1)
-                print(f"  [Riddim検索/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
-                time.sleep(wait_s)
-                continue
+                if attempt == 0:
+                    wait_s = 3
+                    print(f"  [Riddim検索/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
+                    time.sleep(wait_s)
+                    continue
+                if scheduler is not None:
+                    scheduler.mark_cooldown(m, MODEL_COOLDOWN_TRANSIENT_SEC)
+                print(f"  [Riddim検索/モデル切替] {m} の応答が遅いため別モデルへ切り替えます...")
+                break
 
             cand = (data.get("candidates") or [{}])[0] or {}
             grounding = cand.get("groundingMetadata") or {}
@@ -596,7 +638,6 @@ def lookup_riddim_with_search(api_key: str, model: str, artist: str, title: str)
                     print(f"  [Riddim検索] {label}: 検索結果の裏付けがないため採用しません（{answer}）")
                 return ""
             return answer
-        print(f"  [Riddim検索/モデル切替] {m} から別モデルへ切り替えます...")
 
     if last_err:
         print(f"  [Riddim検索スキップ] {label}: 検索に失敗したため Riddim は記録しません（{last_err[:160]}）")
@@ -705,7 +746,64 @@ def extract_json_array(text: str) -> list[dict]:
         raise
 
 
-def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict], audio_clips=None) -> list[dict]:
+class FatalGeminiError(RuntimeError):
+    """再試行しても直らないエラー（APIキー不正など）。バッチ分割もしない。"""
+
+
+class ModelScheduler:
+    """実行中だけのメモリ内モデル優先順位管理（2026-12-19〜）。
+
+    - 429（レート制限・無料枠超過）を返したモデルは cooldown_429 秒間リストの後ろへ回す。
+      こうすると次のバッチ以降は、最初から別のモデルを叩くようになり、
+      毎バッチ「5秒+10秒+15秒 = 30秒」を無駄に待つのがなくなる。
+    - 503/タイムアウトが続いたモデルも一時的に後ろへ回す。
+    - 冷却が明けたモデルは元の優先順位（先頭のモデルから）に戻る。
+    """
+
+    def __init__(self, primary_model: str, fallback_models=None, cooldown_429: float = None):
+        self.primary_model = primary_model
+        order = [primary_model]
+        for m in (fallback_models if fallback_models is not None else FALLBACK_MODELS):
+            if m not in order:
+                order.append(m)
+        self.base_order = order
+        self.cooldown_429 = MODEL_COOLDOWN_429_SEC if cooldown_429 is None else cooldown_429
+        self._available_at = {}  # model -> epoch秒（これより前は「冷却中」）
+
+    def ordered(self) -> list:
+        """今試すべき順（冷却中でないモデルが先、冷却中は解除が早い順に後ろ）。"""
+        now = time.time()
+        ready = []
+        cooling = []
+        for i, m in enumerate(self.base_order):
+            until = self._available_at.get(m, 0.0)
+            if until > now:
+                cooling.append((until, i, m))
+            else:
+                ready.append(m)
+        cooling.sort()
+        return ready + [m for _, _, m in cooling]
+
+    def mark_cooldown(self, model: str, seconds: float):
+        if seconds is None or seconds <= 0:
+            return
+        until = time.time() + float(seconds)
+        if until > self._available_at.get(model, 0.0):
+            self._available_at[model] = until
+
+    def mark_rate_limited(self, model: str):
+        self.mark_cooldown(model, self.cooldown_429)
+
+    def cooldown_remaining(self, model: str) -> float:
+        rem = self._available_at.get(model, 0.0) - time.time()
+        return rem if rem > 0 else 0.0
+
+    def clear_cooldown(self, model: str):
+        self._available_at.pop(model, None)
+
+
+def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict], audio_clips=None,
+                scheduler: ModelScheduler = None, timeout: float = None, deadline: float = None) -> list[dict]:
     user_payload = json.dumps(items, ensure_ascii=False, indent=2)
     prompt_text = f"以下の楽曲リストを解析してJSON配列のみを返してください:\n{user_payload}"
     req_parts = [{"text": prompt_text}]
@@ -722,47 +820,335 @@ def call_gemini(api_key: str, model: str, system_prompt: str, items: list[dict],
             "responseMimeType": "application/json"
         }
     }
-    candidates = [model] + [
-        m for m in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"]
-        if m != model
-    ]
+    payload_bytes = json.dumps(body).encode("utf-8")
+    sched = scheduler if scheduler is not None else ModelScheduler(model)
+    timeout_sec = API_TIMEOUT_SEC if timeout is None else timeout
+
+    call_started = time.time()
+    hard_deadline = call_started + CALL_TOTAL_DEADLINE_SEC
+    if deadline is not None:
+        hard_deadline = min(hard_deadline, deadline)
+    deadline_hit = False
 
     last_err = None
-    for m in candidates:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
-        for attempt in range(3):
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                parts = data["candidates"][0]["content"]["parts"]
-                text = "".join(p.get("text", "") for p in parts).strip()
-                return extract_json_array(text)
-            except urllib.error.HTTPError as e:
-                err_body = e.read().decode("utf-8", errors="replace")
-                last_err = f"Gemini API HTTP {e.code} ({m}): {err_body}"
-                if e.code in (429, 500, 503):
-                    wait_s = 5 * (attempt + 1)
-                    print(f"  [混雑/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
-                    time.sleep(wait_s)
-                    continue
-                if e.code in (400, 404):
-                    break
-                raise RuntimeError(last_err)
-            except (socket.timeout, TimeoutError, urllib.error.URLError) as e:
-                last_err = f"通信タイムアウト/エラー ({m}): {e}"
-                wait_s = 3 * (attempt + 1)
-                print(f"  [タイムアウト/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
-                time.sleep(wait_s)
-                continue
-        print(f"  [モデル切替] {m} から別モデルへ切り替えます...")
+    any_transient = False
 
-    raise RuntimeError(last_err or "Gemini API の呼び出しに失敗しました")
+    # 1パス目: 各モデルを順に試す（429は即あきらめて冷却、503/タイムアウトは短い間隔で再試行）
+    # 2パス目: 全モデルが混雑/タイムアウトでだめだったとき、長めに待ってもう一度だけ試す
+    for pass_no in (0, 1):
+        if pass_no == 1:
+            if time.time() + SECOND_PASS_WAIT_SEC > hard_deadline:
+                deadline_hit = True
+                break
+            print(f"  [再挑戦] 全モデルが混雑/タイムアウトのため {SECOND_PASS_WAIT_SEC}秒待ってから、もう一度試します...")
+            time.sleep(SECOND_PASS_WAIT_SEC)
+            any_transient = False
+
+        candidates = sched.ordered()
+        for m in candidates:
+            if time.time() >= hard_deadline:
+                deadline_hit = True
+                break
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={api_key}"
+            timeout_retries = 0
+            attempt = 0
+            model_gave_up = False
+            while attempt < MAX_ATTEMPTS_PER_MODEL:
+                if time.time() >= hard_deadline:
+                    deadline_hit = True
+                    break
+                attempt += 1
+                req = urllib.request.Request(
+                    url,
+                    data=payload_bytes,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    try:
+                        parts = data["candidates"][0]["content"]["parts"]
+                        text = "".join(p.get("text", "") for p in parts).strip()
+                        parsed = extract_json_array(text)
+                        if not isinstance(parsed, list):
+                            raise ValueError("JSON配列ではありませんでした")
+                    except (KeyError, IndexError, TypeError, ValueError) as pe:
+                        last_err = f"Gemini応答の解析に失敗 ({m}): {pe}"
+                        any_transient = True
+                        if attempt < MAX_ATTEMPTS_PER_MODEL:
+                            wait_s = 5 * attempt
+                            print(f"  [応答解析エラー] {m}: {pe} → {wait_s}秒後に再試行します...")
+                            time.sleep(wait_s)
+                            continue
+                        sched.mark_cooldown(m, MODEL_COOLDOWN_TRANSIENT_SEC)
+                        print(f"  [モデル切替] {m} の応答を解析できないため、別モデルへ切り替えます...")
+                        model_gave_up = True
+                        break
+                    sched.clear_cooldown(m)
+                    return parsed
+                except urllib.error.HTTPError as e:
+                    err_body = e.read().decode("utf-8", errors="replace")
+                    last_err = f"Gemini API HTTP {e.code} ({m}): {err_body}"
+                    if e.code == 429:
+                        # レート制限はすぐ別モデルへ。同じバッチで待ち続けても直らないので冷却して後回しにする
+                        any_transient = True
+                        sched.mark_rate_limited(m)
+                        print(f"  [混雑/レート制限 HTTP 429] {m} は {int(sched.cooldown_429)}秒間後回しにして、別モデルへ切り替えます...")
+                        model_gave_up = True
+                        break
+                    if e.code in (500, 502, 503, 504):
+                        any_transient = True
+                        if attempt < MAX_ATTEMPTS_PER_MODEL:
+                            wait_s = 5 * attempt
+                            print(f"  [混雑/待機 HTTP {e.code}] {m} が混み合っているため {wait_s}秒後に再試行します...")
+                            time.sleep(wait_s)
+                            continue
+                        sched.mark_cooldown(m, MODEL_COOLDOWN_TRANSIENT_SEC)
+                        print(f"  [モデル切替] {m} は混み合い続けるため {MODEL_COOLDOWN_TRANSIENT_SEC}秒間後回しにして、別モデルへ切り替えます...")
+                        model_gave_up = True
+                        break
+                    if e.code in (400, 404):
+                        # このモデルは使えない（モデル名・権限など）→ 次のモデルへ
+                        model_gave_up = True
+                        break
+                    raise FatalGeminiError(last_err)
+                except (socket.timeout, TimeoutError, urllib.error.URLError, OSError) as e:
+                    any_transient = True
+                    last_err = f"通信タイムアウト/エラー ({m}): {e}"
+                    if timeout_retries < MAX_TIMEOUT_RETRIES_PER_MODEL and attempt < MAX_ATTEMPTS_PER_MODEL:
+                        timeout_retries += 1
+                        wait_s = 5 * timeout_retries
+                        print(f"  [タイムアウト/待機] {m} の応答が遅いため {wait_s}秒後に再試行します...")
+                        time.sleep(wait_s)
+                        continue
+                    sched.mark_cooldown(m, MODEL_COOLDOWN_TRANSIENT_SEC)
+                    print(f"  [モデル切替] {m} は応答が遅いため {MODEL_COOLDOWN_TRANSIENT_SEC}秒間後回しにして、別モデルへ切り替えます...")
+                    model_gave_up = True
+                    break
+            if deadline_hit:
+                break
+            if model_gave_up:
+                continue
+        if deadline_hit or not any_transient:
+            # 400/404 など一時的でない理由で全モデルだめ → 再挑戦しても無駄
+            break
+
+    if deadline_hit:
+        print(f"  [時間切れ] 応答が返ってこないため、このバッチの試行を打ち切ります...")
+        any_transient = True
+
+    if any_transient or last_err is None:
+        raise RuntimeError(last_err or "Gemini API の呼び出しに失敗しました")
+    raise FatalGeminiError(last_err or "Gemini API の呼び出しに失敗しました")
+
+
+def call_gemini_with_split(api_key: str, model: str, system_prompt: str, items: list[dict],
+                           audio_clips=None, scheduler: ModelScheduler = None, timeout: float = None,
+                           cooldown_429: float = None, min_split_size: int = MIN_SPLIT_BATCH_SIZE,
+                           deadline: float = None):
+    """バッチ送信に失敗したら半分に分けて再試行する（例: 8曲 → 4+4 → 2+2+2+2）。
+
+    戻り値: (results, failed_indices)
+      results       : 成功した曲の解析結果（index は呼び出し時の items の index に戻してある）
+      failed_indices: 分割しても解析できなかった曲の index（少なければ次回の再実行で再挑戦される）
+    分割再試行も含めた合計時間は BATCH_TOTAL_DEADLINE_SEC で打ち切る。
+    """
+    if scheduler is None:
+        scheduler = ModelScheduler(model, cooldown_429=cooldown_429)
+    if deadline is None:
+        deadline = time.time() + BATCH_TOTAL_DEADLINE_SEC
+    if time.time() >= deadline:
+        return [], [it.get("index") for it in items]
+    try:
+        results = call_gemini(api_key, model, system_prompt, items, audio_clips=audio_clips,
+                              scheduler=scheduler, timeout=timeout, deadline=deadline)
+        return results, []
+    except FatalGeminiError:
+        raise
+    except RuntimeError as e:
+        if len(items) <= max(1, min_split_size):
+            return [], [it.get("index") for it in items]
+        if time.time() >= deadline:
+            print(f"  [時間切れ] 分割再試行の時間上限に達したため、残りの {len(items)}曲は次回に回します...")
+            return [], [it.get("index") for it in items]
+        mid = len(items) // 2
+        left = items[:mid]
+        right = items[mid:]
+        print(f"  [分割再試行] {len(items)}曲のバッチで失敗したため、{len(left)}曲 + {len(right)}曲 に分けて再試行します...（{e}）")
+        clips = list(audio_clips or [])
+        left_ids = {it.get("index") for it in left}
+        left_clips = [(idx, b64) for idx, b64 in clips if idx in left_ids]
+        right_clips = [(idx, b64) for idx, b64 in clips if idx not in left_ids]
+        results_all = []
+        failed_all = []
+        for sub_items, sub_clips in ((left, left_clips), (right, right_clips)):
+            orig_indices = [it.get("index") for it in sub_items]
+            re_items = []
+            for new_idx, it in enumerate(sub_items):
+                ni = dict(it)
+                ni["index"] = new_idx
+                re_items.append(ni)
+            orig_to_new = {}
+            for new_idx, orig in enumerate(orig_indices):
+                if orig is not None:
+                    orig_to_new[orig] = new_idx
+            re_clips = [(orig_to_new[idx], b64) for idx, b64 in sub_clips if idx in orig_to_new]
+            sub_results, sub_failed = call_gemini_with_split(
+                api_key, model, system_prompt, re_items, audio_clips=re_clips,
+                scheduler=scheduler, timeout=timeout, cooldown_429=cooldown_429,
+                min_split_size=min_split_size, deadline=deadline,
+            )
+            for r in sub_results:
+                if isinstance(r, dict):
+                    rr = dict(r)
+                    nidx = rr.get("index")
+                    if isinstance(nidx, int) and 0 <= nidx < len(orig_indices):
+                        rr["index"] = orig_indices[nidx]
+                    results_all.append(rr)
+            for nf in sub_failed:
+                if isinstance(nf, int) and 0 <= nf < len(orig_indices):
+                    failed_all.append(orig_indices[nf])
+                else:
+                    failed_all.append(nf)
+        return results_all, failed_all
+
+
+# ====================================================================
+# 途中再開用の解析キャッシュ（.dj_tagger_cache.json）
+# ====================================================================
+# - 1バッチごとに「曲ファイル名 + サイズ + mtime + Geminiの解析結果」を保存する。
+# - 同じフォルダをもう一度実行したとき、曲ファイルが変わっていなければ
+#   キャッシュから結果を読み込み、Gemini を呼ばずに続きから再開できる。
+# - 曲ファイルが変わった / 解析ルール・ハッシュタグDB・アーティスト辞書・モデルが
+#   変わった場合は、そのキャッシュを使わない（最初から解析し直す）。
+
+
+def compute_prompt_rules_hash() -> str:
+    """タグDB・アーティスト辞書の中身に依存しない「解析ルール本文」の指紋。"""
+    return hashlib.sha1(build_system_prompt([], []).encode("utf-8")).hexdigest()
+
+
+def compute_artist_dict_hash(artist_dict) -> str:
+    return hashlib.sha1(json.dumps(artist_dict, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def db_snapshot(db_rows: list[dict]) -> list[dict]:
+    return [
+        {
+            "hashtag": (r.get("hashtag") or "").strip(),
+            "description": (r.get("description") or "").strip(),
+            "example_genres": (r.get("example_genres") or "").strip(),
+        }
+        for r in db_rows
+    ]
+
+
+def cache_rules_for_run(api_model: str, db_rows: list[dict], artist_dict) -> dict:
+    return {
+        "prompt_rules_hash": compute_prompt_rules_hash(),
+        "artist_dict_hash": compute_artist_dict_hash(artist_dict),
+        "model": api_model,
+        "db_snapshot": db_snapshot(db_rows),
+    }
+
+
+def check_cache_rules(cached_rules, api_model: str, db_rows: list[dict], artist_dict) -> str:
+    """キャッシュが今のルールでも使えるか判定する。使えるなら ""、ダメなら理由を返す。
+
+    ハッシュタグDBは実行中に新しいタグが自動追加されることがあるため、
+    「保存時点にあったタグの定義が今もそのまま残っていること（追加はOK）」を条件にする。
+    """
+    if not isinstance(cached_rules, dict):
+        return "キャッシュ形式が古い"
+    if cached_rules.get("prompt_rules_hash") != compute_prompt_rules_hash():
+        return "解析ルール（プロンプト）が変わった"
+    if cached_rules.get("artist_dict_hash") != compute_artist_dict_hash(artist_dict):
+        return "アーティスト辞書が変わった"
+    if cached_rules.get("model") != api_model:
+        return f"使用モデルの設定が変わった（{cached_rules.get('model')} → {api_model}）"
+    current = {}
+    for r in db_rows:
+        key = (r.get("hashtag") or "").strip().lower()
+        current[key] = ((r.get("description") or "").strip(), (r.get("example_genres") or "").strip())
+    for snap in cached_rules.get("db_snapshot") or []:
+        if not isinstance(snap, dict):
+            continue
+        key = (snap.get("hashtag") or "").strip().lower()
+        pair = ((snap.get("description") or "").strip(), (snap.get("example_genres") or "").strip())
+        if key and current.get(key) != pair:
+            return f"ハッシュタグDBの定義が変わった（{snap.get('hashtag')}）"
+    return ""
+
+
+def load_cache_file(path=None) -> dict:
+    path = CACHE_PATH if path is None else path
+    empty = {"version": CACHE_VERSION, "folders": {}}
+    try:
+        if not Path(path).exists():
+            return empty
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as e:
+        print(f"  [キャッシュ] 読み込みに失敗したため、キャッシュなしで続けます: {e}")
+        return empty
+    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION or not isinstance(data.get("folders"), dict):
+        return empty
+    return data
+
+
+def save_cache_file(cache: dict, path=None) -> bool:
+    path = CACHE_PATH if path is None else path
+    try:
+        folders = cache.get("folders")
+        if isinstance(folders, dict) and len(folders) > 10:
+            # 直近使ったフォルダの分だけ残して、キャッシュファイルが太らないようにする
+            ordered = sorted(folders.items(), key=lambda kv: str((kv[1] or {}).get("updated_at", "")), reverse=True)[:10]
+            cache["folders"] = dict(ordered)
+        tmp_path = Path(path).with_name(Path(path).name + ".tmp")
+        tmp_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(str(tmp_path), str(path))
+        return True
+    except Exception as e:
+        print(f"  [キャッシュ] 保存に失敗しました（続行します）: {e}")
+        return False
+
+
+def cache_file_signature(path: Path):
+    try:
+        st = path.stat()
+        return {"size": int(st.st_size), "mtime": round(float(st.st_mtime), 3)}
+    except OSError:
+        return None
+
+
+def cache_lookup(tracks_cache: dict, path: Path):
+    """曲ファイルの変更チェック（size + mtime）をして、一致するキャッシュ結果を返す。"""
+    if not isinstance(tracks_cache, dict):
+        return None
+    rec = tracks_cache.get(path.name)
+    if not isinstance(rec, dict):
+        return None
+    sig = cache_file_signature(path)
+    if not sig:
+        return None
+    if rec.get("size") != sig["size"] or rec.get("mtime") != sig["mtime"]:
+        return None
+    res = rec.get("result")
+    return res if isinstance(res, dict) else None
+
+
+def cache_store(tracks_cache: dict, path: Path, result: dict):
+    """1曲分の解析結果をキャッシュに書き込む（保存は save_cache_file で行う）。"""
+    sig = cache_file_signature(path)
+    if not sig or not isinstance(result, dict):
+        return
+    clean = dict(result)
+    clean.pop("index", None)  # index はバッチ内の位置なので保存しない
+    tracks_cache[path.name] = {
+        "size": sig["size"],
+        "mtime": sig["mtime"],
+        "result": clean,
+    }
 
 
 def main():
@@ -770,7 +1156,10 @@ def main():
     parser.add_argument("folder", help="曲が入っているフォルダのパス")
     parser.add_argument("--batch-size", type=int, default=8, help="1回のAPI送信曲数 (既定: 8)")
     parser.add_argument("--sleep", type=float, default=6.0, help="バッチ間の待機秒数 (既定: 6秒)")
-    parser.add_argument("--model", default="gemini-3.8-flash", help="Geminiモデル名")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help=f"Geminiモデル名 (既定: {DEFAULT_MODEL})")
+    parser.add_argument("--api-timeout", type=float, default=API_TIMEOUT_SEC, help=f"Gemini API 1回の読み取りタイムアウト秒数 (既定: {int(API_TIMEOUT_SEC)}秒)")
+    parser.add_argument("--model-cooldown", type=float, default=MODEL_COOLDOWN_429_SEC, help=f"429(レート制限)を踏んだモデルを後回しにする秒数 (既定: {int(MODEL_COOLDOWN_429_SEC)}秒)")
+    parser.add_argument("--no-cache", action="store_true", help="前回の解析キャッシュ(.dj_tagger_cache.json)を使わず、保存もしない")
     parser.add_argument("--no-audio", action="store_true", help="音声試聴によるLatin Trap再確認をスキップする")
     parser.add_argument("--no-riddim-search", action="store_true", help="Dancehall/ReggaeのRiddim名をGoogle検索で裏取りする処理をスキップする")
     parser.add_argument("--riddim-sleep", type=float, default=1.5, help="Riddim検索の曲間待機秒数 (既定: 1.5秒)")
@@ -814,6 +1203,49 @@ def main():
         print("※ テスト解析 → 確認 → 本番反映モード（まずは書き換えなしで解析します）")
 
     entries = []
+    failed_files = []
+    consecutive_full_failures = 0
+
+    scheduler = ModelScheduler(args.model, FALLBACK_MODELS, cooldown_429=args.model_cooldown)
+    cache = None
+    folder_cache = None
+    tracks_cache = {}
+    if not args.no_cache:
+        cache = load_cache_file()
+        folder_entry = cache["folders"].get(str(target_dir))
+        if isinstance(folder_entry, dict):
+            reason = check_cache_rules(folder_entry.get("rules"), args.model, db_rows, artist_dict)
+            if reason:
+                print(f"[キャッシュ] 前回のキャッシュは使えません（{reason}）。最初から解析し直します。")
+                folder_entry = None
+        if isinstance(folder_entry, dict) and isinstance(folder_entry.get("tracks"), dict):
+            folder_cache = folder_entry
+        else:
+            folder_cache = {"rules": cache_rules_for_run(args.model, db_rows, artist_dict), "tracks": {}, "updated_at": ""}
+            cache["folders"][str(target_dir)] = folder_cache
+        tracks_cache = folder_cache["tracks"]
+    else:
+        print("[キャッシュ] --no-cache のため、キャッシュの読み込み・保存は行いません。")
+
+    def _save_folder_cache():
+        if cache is not None and folder_cache is not None:
+            folder_cache["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+            save_cache_file(cache)
+
+    def _refresh_cache_signature(fpath: Path):
+        """タグ書き換え直後のファイルサイズ・mtimeにキャッシュの照合情報を合わせる。"""
+        if folder_cache is None:
+            return
+        rec = tracks_cache.get(fpath.name)
+        sig = cache_file_signature(fpath)
+        if isinstance(rec, dict) and sig:
+            rec["size"] = sig["size"]
+            rec["mtime"] = sig["mtime"]
+
+    pre_cached = sum(1 for fp in files if cache_lookup(tracks_cache, fp) is not None)
+    if pre_cached:
+        print(f"[キャッシュから読込: {pre_cached}曲] 前回の解析結果を再利用します（Gemini呼び出しは残りの {len(files) - pre_cached}曲 のみ）")
+
     for start in range(0, len(files), batch_size):
         batch_files = files[start:start + batch_size]
         batch_input = []
@@ -830,15 +1262,75 @@ def main():
                 "has_year": bool(meta["year"]),
             })
 
-        print(f"\n[{start + 1}〜{start + len(batch_files)} / {len(files)}] Geminiでテキスト解析中...")
-        system_prompt = build_system_prompt(db_rows, artist_dict)
-        results = call_gemini(api_key, args.model, system_prompt, batch_input)
-        res_by_idx = {r.get("index"): r for r in results if isinstance(r, dict)}
+        # キャッシュ済みの曲は Gemini を呼ばずにそのまま使う（途中再開）
+        batch_results = {}
+        pending = []
+        for idx, fpath in enumerate(batch_files):
+            cached_res = cache_lookup(tracks_cache, fpath)
+            if cached_res is not None:
+                batch_results[idx] = cached_res
+            else:
+                pending.append((idx, batch_input[idx]))
 
+        batch_range = f"[{start + 1}〜{start + len(batch_files)} / {len(files)}]"
+        if not pending:
+            print(f"\n{batch_range} キャッシュから読込（Gemini呼び出しなし）")
+        else:
+            cache_note = f" / キャッシュ {len(batch_results)}曲" if batch_results else ""
+            print(f"\n{batch_range} Geminiでテキスト解析中...（新規 {len(pending)}曲{cache_note}）")
+            system_prompt = build_system_prompt(db_rows, artist_dict)
+            call_items = []
+            call_to_batch = {}
+            for new_idx, (batch_idx, item) in enumerate(pending):
+                ci = dict(item)
+                ci["index"] = new_idx
+                call_items.append(ci)
+                call_to_batch[new_idx] = batch_idx
+
+            results, failed_call_indices = call_gemini_with_split(
+                api_key, args.model, system_prompt, call_items,
+                scheduler=scheduler, timeout=args.api_timeout,
+                cooldown_429=args.model_cooldown, min_split_size=MIN_SPLIT_BATCH_SIZE,
+            )
+            for r in results:
+                if isinstance(r, dict):
+                    bidx = call_to_batch.get(r.get("index"))
+                    if bidx is not None:
+                        batch_results[bidx] = r
+            failed_new = set(failed_call_indices)
+            for new_idx in call_to_batch:
+                if call_to_batch[new_idx] not in batch_results:
+                    # 応答に含まれなかった曲も「解析できなかった曲」として次回に回す
+                    failed_new.add(new_idx)
+            for new_idx in sorted(failed_new):
+                bidx = call_to_batch.get(new_idx)
+                if bidx is not None and bidx not in batch_results:
+                    failed_files.append(batch_files[bidx])
+
+            got_new = sum(1 for n in call_to_batch if call_to_batch[n] in batch_results)
+            if got_new == 0:
+                consecutive_full_failures += 1
+            else:
+                consecutive_full_failures = 0
+            if failed_new:
+                print(f"  ⚠ このバッチで解析できなかった曲: {len(failed_new)}曲（次回の実行時にもう一度試します）")
+
+        # 1バッチ丸ごと解析できなかった場合は、API全体が混雑している可能性が高いので続けるか判断する
+        if pending and not batch_results:
+            if consecutive_full_failures >= MAX_CONSECUTIVE_BATCH_FAILURES:
+                print(f"  ⚠ 解析できないバッチが {consecutive_full_failures}回続いたため、残りは次回に回します。")
+                print("  （ここまでの解析結果はキャッシュに保存済みです。時間をおいてもう一度実行すると、キャッシュ済みの曲はスキップして続きから再開します）")
+                break
+            continue
+
+        res_by_idx = batch_results
         batch_new_tags = []
         for idx, fpath in enumerate(batch_files):
             meta = metas[idx]
-            r = res_by_idx.get(idx, {})
+            r = res_by_idx.get(idx)
+            if r is None:
+                # 解析できなかった曲は今回のテスト結果に含めない（次回の実行で再挑戦）
+                continue
             new_artist = (r.get("artist_en") or meta["artist"]).strip()
             exact_key = meta["artist"].strip().lower()
             if exact_key in artist_exact_map:
@@ -897,10 +1389,33 @@ def main():
         added_count = append_new_hashtags(db_rows, batch_new_tags)
         if added_count:
             print(f"  [DB更新] 新しいハッシュタグ {added_count}個を hashtags_db.csv に自動追加しました！")
+            if folder_cache is not None and isinstance(folder_cache.get("rules"), dict):
+                folder_cache["rules"]["db_snapshot"] = db_snapshot(db_rows)
 
-        if start + batch_size < len(files):
+        # このバッチの解析結果をキャッシュに保存（1バッチずつこまめに保存 → 途中で止まっても続きから再開できる）
+        if folder_cache is not None:
+            for idx, fpath in enumerate(batch_files):
+                r = batch_results.get(idx)
+                if r is not None:
+                    cache_store(tracks_cache, fpath, r)
+            _save_folder_cache()
+
+        if pending and start + batch_size < len(files):
             print(f"無料枠制限対策のため {args.sleep}秒 待機中...")
             time.sleep(args.sleep)
+
+    if failed_files:
+        print(f"\n⚠ 解析できなかった曲が {len(failed_files)}曲あります:")
+        for fp in failed_files[:10]:
+            print(f"   - {fp.name}")
+        if len(failed_files) > 10:
+            print(f"   ... 他 {len(failed_files) - 10}曲")
+        print("   これらは今回のテスト結果に含まれていません。もう一度実行すると、解析できた曲はキャッシュから再利用して、残りの曲だけ解析します。")
+
+    if not entries:
+        print("\n解析できた曲がありませんでした。時間をおいてもう一度実行してください。")
+        print("（ここまでの結果はキャッシュに保存済みです）")
+        sys.exit(1)
 
     latin_trap_indices = [i for i, e in enumerate(entries) if e["new_genre"] == "Latin Trap"]
     if audio_enabled and latin_trap_indices:
@@ -929,7 +1444,13 @@ def main():
                 if a_start == 0:
                     time.sleep(min(args.sleep, 3.0))
                 system_prompt = build_system_prompt(db_rows, artist_dict)
-                re_results = call_gemini(api_key, args.model, system_prompt, sub_input, audio_clips=audio_clips)
+                re_results, re_failed = call_gemini_with_split(
+                    api_key, args.model, system_prompt, sub_input, audio_clips=audio_clips,
+                    scheduler=scheduler, timeout=args.api_timeout,
+                    cooldown_429=args.model_cooldown, min_split_size=1,
+                )
+                if re_failed:
+                    print(f"  ⚠ 実音再確認できなかった曲: {len(re_failed)}曲（Latin Trap の判定のままにします）")
                 re_by_idx = {r.get("index"): r for r in re_results if isinstance(r, dict)}
                 for sub_idx, entry_idx in enumerate(sub_indices):
                     e = entries[entry_idx]
@@ -958,7 +1479,7 @@ def main():
             meta = e["meta"]
             search_artist = e["new_artist"] or meta["artist"]
             search_title = meta["clean_title"] or meta["title"]
-            found = lookup_riddim_with_search(api_key, args.model, search_artist, search_title)
+            found = lookup_riddim_with_search(api_key, args.model, search_artist, search_title, scheduler=scheduler, timeout=args.api_timeout)
             verified = normalize_riddim_comment(found, e["new_genre"]) if found else ""
             if verified:
                 # 検索で確定した Riddim を採用し、既存コメント内の Riddim 表記はそれに入れ替える
@@ -979,9 +1500,14 @@ def main():
             planned_writes.append((fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"]))
         elif not args.dry_run:
             write_audio_meta(fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"])
+            _refresh_cache_signature(fpath)
         log_rows.append([
             fpath.name, meta["title"], e["new_title"] or meta["title"], meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"]
         ])
+
+    if not args.dry_run and not args.review:
+        # タグ書き換え後のファイルサイズ・mtimeをキャッシュに反映して保存
+        _save_folder_cache()
 
     log_path = target_dir / "tag_log.csv"
     with log_path.open("w", encoding="utf-8-sig", newline="") as f:
@@ -1021,11 +1547,21 @@ def main():
                     print(f"  [スキップ] [{idx}] {fpath.name}")
                     continue
                 write_audio_meta(fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment)
+                _refresh_cache_signature(fpath)
                 applied_count += 1
             print(f"\n✅ {applied_count}曲の本番反映が完了しました！（スキップ: {len(skip_indices)}曲）そのまま iTunes に入れられます。")
+            _save_folder_cache()
         else:
             print("\n今回はファイルを書き換えずに終了しました（tag_log.csv は残っています）。")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n\n中断しました。ここまでの解析結果はキャッシュに保存済みです。")
+        print("もう一度実行すると、キャッシュ済みの曲はスキップして続きから再開します。")
+        sys.exit(130)
+    except FatalGeminiError as e:
+        print(f"\nエラー: Gemini API を利用できません（APIキー・モデル設定を確認してください）: {e}")
+        sys.exit(1)

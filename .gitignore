@@ -2,3 +2,5 @@ gemini_api_key.txt
 tag_log.csv
 .DS_Store
 __pycache__/
+.dj_tagger_cache.json
+.dj_tagger_cache.json.tmp

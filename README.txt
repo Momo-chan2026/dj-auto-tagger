@@ -168,7 +168,8 @@
      ・Hip Hop / R & B 曲の DJ リミックス・エディット（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、ダンス向けのリミックスであっても `EDM` にせず、土台のジャンル（`Hip Hop` / `R & B`）を選ぶ
      ・プログラム側の安全策として `apply_edm_genre_guard()` を追加：アーティストが Kanye West（`Ye` 含む）で曲名・ファイル名に `Father Stretch My Hands` を含み、`(EDM Remix)` / `Dubstep` / `Future Bass` 等の明示表記がなく `EDM` と判定された場合は `Hip Hop` に上書きし、グループ欄に Hip Hop の地域タグが無ければ `#Midwest` を追記（AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも補正）
    - `Transition` ジャンルの元ジャンル（2026-12-22 仕様変更）
-     ・`genre` が `Transition` の曲は、元ジャンル（`Hip Hop` / `Main Stream` / `R & B` / `Reggaeton` / `Latin` / `House` / `Dancehall` 等）を `comment` 欄ではなく **グループ欄に `#` タグとして付与**（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#MainStream`, `Reggaeton` -> `#Reggaeton`）
+     ・`genre` が `Transition` の曲は、元ジャンル（`Hip Hop` / `Main Stream` / `R & B` / `Reggaeton` / `Latin` / `House` / `Dancehall` 等）を `comment` 欄ではなく **グループ欄に `#` タグとして付与**（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#Pop`, `Reggaeton` -> `#Reggaeton`）
+     ・**元ジャンルが `Main Stream` のときは `#MainStream` ではなく `#Pop` を付与**（2026-12-22 ユーザー指定。`Main Stream` / `MainStream` / `#MainStream` の表記ゆれや大文字小文字を問わず `#Pop` にする）
      ・プログラム側の `format_transition_genre_tag()` がジャンル名内の空白を詰めて `#` を1つに整形し（AIが `#Dancehall` のように `#` を付けていても二重にしない）、既存のグループタグは残して重複なく追記する。`comment` には元ジャンルを追加しない
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
      ・子供向け（Kids）以外はすべて「J Rap」または「J-Pop」に分類
@@ -182,7 +183,7 @@
    - GitHub 自動更新時も、Mac側で自動追加されたタグを消さずに統合（`merge_hashtags_db.py`）
    - 個別制約:
      ・`Hip Hop` ジャンル: 必ず地域タグ（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` 等）を1つ付与
-     ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更）
+     ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更。`Main Stream` のときは `#Pop`）
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
@@ -300,10 +301,18 @@
      ・プロンプトの genre ルールに「`EDM` の厳格ルール（必須）」を追加：`EDM` は本物のエレクトロニック・ダンス・ミュージック（Big Room / Festival EDM / Dubstep / Future Bass / Progressive House 等）か、曲名・ファイル名に `(EDM Remix)` と明記されている曲にのみ使用。Hip Hop / R & B 曲の DJ リミックス・エディット（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」や、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、ダンス向けのリミックスであっても `EDM` に分類せず、土台のジャンル（`Hip Hop` / `R & B`）を選ぶ
      ・プログラム側の安全策として `is_edm_genre()` / `is_kanye_father_stretch()` / `has_edm_remix_marker()` / `apply_edm_genre_guard()` / `has_hiphop_region_tag()` / `ensure_kanye_midwest_tag()` を追加：アーティストが `Kanye West`（`Ye` 含む、feat./& 付きも可）で曲名・ファイル名に `Father Stretch My Hands` を含み、`(EDM Remix)` / `Dubstep` / `Future Bass` 等の明示表記がなく `EDM` と判定された場合は `Hip Hop` に上書きし、`grouping` に Hip Hop 地域タグが無ければ `#Midwest` を追記（AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも補正。明示表記がある曲や他アーティストの EDM 曲はそのまま）
    - フィードバック②「Transition のトラックについて、申し訳ないけど仕様変更です。コメントにジャンルを入れるのではなく、グループにジャンル（#HipHop etc）を入れるように変更してください」を受けて、Transition の元ジャンルの出力先を変更
-     ・プロンプト（Transition ジャンルの特別ルール・grouping の必須ルール・comment ルール）を更新：`Transition` の元ジャンル（`transition_genre`）は `comment` に入れず、`grouping` に `#` タグとして入れる（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#MainStream`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）
-     ・`format_transition_genre_tag()` を追加（Python 3.9 互換）：前後の空白を除去し、空なら `""`、ジャンル名内の空白を詰めて `#` を1つだけ付ける（`Hip Hop` -> `#HipHop`, `Main Stream` -> `#MainStream`, `R & B` -> `#R&B`, `J Rap` -> `#JRap`, `Latin House` -> `#LatinHouse`, `J-Pop` -> `#J-Pop`, `K-Pop` -> `#K-Pop`, `Reggaeton` -> `#Reggaeton`。AIがすでに `#` を付けていても二重にしない）
+     ・プロンプト（Transition ジャンルの特別ルール・grouping の必須ルール・comment ルール）を更新：`Transition` の元ジャンル（`transition_genre`）は `comment` に入れず、`grouping` に `#` タグとして入れる（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`。`Main Stream` は 7-12 の変更で `#Pop`）
+     ・`format_transition_genre_tag()` を追加（Python 3.9 互換）：前後の空白を除去し、空なら `""`、ジャンル名内の空白を詰めて `#` を1つだけ付ける（`Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `J Rap` -> `#JRap`, `Latin House` -> `#LatinHouse`, `J-Pop` -> `#J-Pop`, `K-Pop` -> `#K-Pop`, `Reggaeton` -> `#Reggaeton`。AIがすでに `#` を付けていても二重にしない）
      ・`main()` の post-processing で、`new_genre == "Transition"` かつ `trans_genre` が空でないときは `ai_comment` / `merged_comment` に追加せず、`format_transition_genre_tag()` で整形したタグを `merge_comma_tags(merged_group, trans_tag)` で `grouping` に追記（既存タグを残し、重複なし）
    - ユニットテスト15件追加（`tests/test_edm_and_transition_grouping.py`・計255件）。プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-12. Transition で Main Stream のときは `#Pop` を付ける（2026-12-22〜）
+   - ユーザー要望「TransitionでMain Streamの時は #Pop を使う様にして欲しい」に基づき、Transition の元ジャンルが `Main Stream` の場合のタグを `#MainStream` から `#Pop` に変更
+   - `format_transition_genre_tag()` を更新：`Main Stream` / `MainStream` / `#MainStream`（大文字小文字・空白の違いを問わない）のときは `#Pop` を返す（`Hip Hop` -> `#HipHop` など他の元ジャンルは従来どおり）
+   - プログラム側の安全策として `is_mainstream_name()` / `strip_mainstream_tag()` を追加：Transition で元ジャンルが Main Stream のとき、既存のグループ欄に `#MainStream`（表記ゆれ含む）が残っていても取り除いてから `#Pop` を追記する（`#Pop` がすでに付いていれば重複させない）
+   - プロンプト（Transition ジャンルの特別ルール・grouping の必須ルール・comment ルール）の例を `Main Stream` -> `#Pop` に更新し、「`#MainStream` ではなく `#Pop` を付ける」旨を明記
+   - `README` の Transition ルールを更新、`tests/test_edm_and_transition_grouping.py` の期待値を `#Pop` に更新し、ユニットテスト4件追加（計259件）
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

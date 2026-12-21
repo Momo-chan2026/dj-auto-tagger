@@ -10,6 +10,8 @@ Transition 仕様変更（元ジャンルをコメントではなくグループ
   - プロンプトに `EDM` の厳格ルール（Father Stretch My Hands / (EDM Remix) の例）がある
   - プロンプトの Transition ルールが「元ジャンルは grouping に #タグ、comment には入れない」になっている
   - format_transition_genre_tag() が "Hip Hop" -> "#HipHop" などに整形する（二重 # なし・空は空）
+  - format_transition_genre_tag() が Main Stream / MainStream / #MainStream（大文字小文字問わず）-> "#Pop" にする
+  - Transition で元ジャンルが Main Stream のとき、既存の #MainStream を残さず #Pop に置き換える（重複なし）
   - Kanye West / Ye の Father Stretch My Hands が EDM と判定されたら Hip Hop に上書きされる
   - (EDM Remix) / Dubstep / Future Bass の明示表記や実際の EDM 曲は EDM のまま
   - Hip Hop 地域タグが無ければ #Midwest を補い、既存の地域タグがあれば重複させない
@@ -87,10 +89,14 @@ class EdmAndTransitionPromptTests(unittest.TestCase):
         self.assertIn("Transition ジャンルの特別ルール", self.genre_section)
         self.assertIn("`grouping` に `#` タグとして入れてください", self.genre_section)
         self.assertIn("`comment` に入れず", self.genre_section)
-        for example in ("#HipHop", "#MainStream", "#R&B", "#Reggaeton", "#Latin", "#House", "#Dancehall"):
+        for example in ("#HipHop", "#Pop", "#R&B", "#Reggaeton", "#Latin", "#House", "#Dancehall"):
             self.assertIn(example, self.genre_section)
+        self.assertIn("`Main Stream` -> `#Pop`", self.genre_section)
+        self.assertNotIn("#MainStream", self.genre_section)
         self.assertIn("Transition のグループタグ（必須）", self.grouping_section)
         self.assertIn("#HipHop", self.grouping_section)
+        self.assertIn("`Main Stream` -> `#Pop`", self.grouping_section)
+        self.assertNotIn("#MainStream", self.grouping_section)
         self.assertIn("元ジャンルは `comment` には書かないでください", self.grouping_section)
         self.assertIn("Transition の元ジャンルは `comment` に入れないでください", self.comment_section)
 
@@ -99,7 +105,7 @@ class FormatTransitionGenreTagTests(unittest.TestCase):
     def test_spaces_are_removed_and_hash_added(self):
         cases = [
             ("Hip Hop", "#HipHop"),
-            ("Main Stream", "#MainStream"),
+            ("Main Stream", "#Pop"),
             ("R & B", "#R&B"),
             ("R&B", "#R&B"),
             ("J Rap", "#JRap"),
@@ -117,7 +123,30 @@ class FormatTransitionGenreTagTests(unittest.TestCase):
     def test_existing_hash_is_not_doubled(self):
         self.assertEqual(dj.format_transition_genre_tag("#Dancehall"), "#Dancehall")
         self.assertEqual(dj.format_transition_genre_tag("  #Hip Hop  "), "#HipHop")
-        self.assertEqual(dj.format_transition_genre_tag("##MainStream"), "#MainStream")
+        self.assertEqual(dj.format_transition_genre_tag("##MainStream"), "#Pop")
+
+    def test_mainstream_variants_return_pop(self):
+        # 大文字小文字・空白・# の有無を問わず Main Stream は #Pop
+        for raw in (
+            "Main Stream", "MainStream", "#MainStream", "main stream", "MAINSTREAM",
+            "  Main  Stream  ", "##MainStream", "＃MainStream", "#main stream",
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(dj.format_transition_genre_tag(raw), "#Pop")
+            with self.subTest(raw=raw, check="is_mainstream_name"):
+                self.assertTrue(dj.is_mainstream_name(raw))
+        # 他のジャンルは #Pop にならない
+        for raw, expected in (("Dance", "#Dance"), ("Dancehall", "#Dancehall"), ("Main", "#Main")):
+            with self.subTest(raw=raw):
+                self.assertEqual(dj.format_transition_genre_tag(raw), expected)
+                self.assertFalse(dj.is_mainstream_name(raw))
+
+    def test_strip_mainstream_tag(self):
+        self.assertEqual(dj.strip_mainstream_tag("#MainStream"), "")
+        self.assertEqual(dj.strip_mainstream_tag("#MainStream, #Pop"), "#Pop")
+        self.assertEqual(dj.strip_mainstream_tag("#Pop, #mainstream, #Dance"), "#Pop, #Dance")
+        self.assertEqual(dj.strip_mainstream_tag("#HipHop, #Pop"), "#HipHop, #Pop")
+        self.assertEqual(dj.strip_mainstream_tag(""), "")
 
     def test_empty_and_blank_return_empty_string(self):
         for raw in ("", "   ", "#", "  #  ", None):
@@ -324,7 +353,8 @@ class EdmAndTransitionMainTests(unittest.TestCase):
             self.assertNotIn("Hip Hop", by_name["t_hiphop.mp3"]["Comment"])
             self.assertEqual(by_name["t_reggaeton.mp3"]["Grouping"], "#Reggaeton")
             self.assertEqual(by_name["t_reggaeton.mp3"]["Comment"], "")
-            self.assertEqual(by_name["t_mainstream.mp3"]["Grouping"], "#MainStream")
+            self.assertEqual(by_name["t_mainstream.mp3"]["Grouping"], "#Pop")
+            self.assertEqual(by_name["t_mainstream.mp3"]["Grouping"].count("#Pop"), 1)
             self.assertEqual(by_name["t_mainstream.mp3"]["Comment"], "")
             self.assertEqual(by_name["t_rnb.mp3"]["Grouping"], "#R&B")
             self.assertEqual(by_name["t_rnb.mp3"]["Comment"], "")
@@ -362,6 +392,83 @@ class EdmAndTransitionMainTests(unittest.TestCase):
             self.assertEqual(row["Grouping"].count("#HipHop"), 1)
             # 既存コメントはそのまま残し、元ジャンルを追加しない
             self.assertEqual(row["Comment"], "#Dancehall")
+
+    def test_main_transition_mainstream_uses_pop_and_replaces_mainstream_tag(self):
+        """Transition で元ジャンルが Main Stream のときは #Pop（既存の #MainStream は残さない・重複なし）。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "transition_mainstream_pop"
+            folder.mkdir()
+            names = ["has_old_tag.mp3", "has_pop.mp3", "ai_old_tag.mp3", "plain.mp3"]
+            for name in names:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            meta_overrides = {
+                "has_old_tag.mp3": {"title": "Song A (Transition)", "grouping": "#MainStream"},
+                "has_pop.mp3": {"title": "Song B (Transition)", "grouping": "#Pop"},
+                "ai_old_tag.mp3": {"title": "Song C (Transition)"},
+                "plain.mp3": {"title": "Song D (Transition)"},
+            }
+            ai_grouping = {
+                "has_old_tag.mp3": "",
+                "has_pop.mp3": "",
+                "ai_old_tag.mp3": "#MainStream",
+                "plain.mp3": "",
+            }
+
+            def fake_meta(path):
+                meta = fake_read_audio_meta(path)
+                meta["artist"] = "Artist X"
+                meta.update(meta_overrides.get(path.name, {}))
+                return meta
+
+            def fake_call_gemini(api_key, model, system_prompt, items, audio_clips=None,
+                                 scheduler=None, timeout=None, deadline=None):
+                return [
+                    make_ai_result(it, "Transition", grouping=ai_grouping.get(it["filename"], ""),
+                                   comment="", transition_genre="Main Stream")
+                    for it in items
+                ]
+
+            by_name, _ = self._run_main(folder, cache_path, fake_meta, fake_call_gemini, ["--no-cache"])
+            for n in names:
+                with self.subTest(name=n):
+                    self.assertEqual(by_name[n]["Grouping"], "#Pop")
+                    self.assertEqual(by_name[n]["Grouping"].count("#Pop"), 1)
+                    self.assertNotIn("#MainStream", by_name[n]["Grouping"])
+                    self.assertEqual(by_name[n]["Comment"], "")
+
+    def test_main_transition_mainstream_variants_use_pop(self):
+        """transition_genre の表記ゆれ（MainStream / #MainStream / 小文字）も #Pop になる。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "transition_mainstream_variants"
+            folder.mkdir()
+            variants = ["MainStream", "#MainStream", "main stream", "MAINSTREAM"]
+            names = ["v%d.mp3" % i for i in range(len(variants))]
+            for name in names:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            trans_by_name = dict(zip(names, variants))
+
+            def fake_meta(path):
+                meta = fake_read_audio_meta(path)
+                meta["artist"] = "Artist X"
+                meta["title"] = "Song (Transition)"
+                return meta
+
+            def fake_call_gemini(api_key, model, system_prompt, items, audio_clips=None,
+                                 scheduler=None, timeout=None, deadline=None):
+                return [
+                    make_ai_result(it, "Transition", grouping="", comment="",
+                                   transition_genre=trans_by_name.get(it["filename"], ""))
+                    for it in items
+                ]
+
+            by_name, _ = self._run_main(folder, cache_path, fake_meta, fake_call_gemini, ["--no-cache"])
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Grouping"], "#Pop")
+                    self.assertEqual(by_name[name]["Comment"], "")
 
     def test_main_fixes_cached_edm_and_transition_results(self):
         """キャッシュに残った EDM / Transition の結果も post-processing で新仕様になる。"""
@@ -438,7 +545,7 @@ class EdmAndTransitionMainTests(unittest.TestCase):
             self.assertIn("キャッシュから読込", out)
             self.assertEqual(by_name["kanye_cached.mp3"]["Genre"], "Hip Hop")
             self.assertIn("#Midwest", by_name["kanye_cached.mp3"]["Grouping"])
-            self.assertEqual(by_name["transition_cached.mp3"]["Grouping"], "#MainStream")
+            self.assertEqual(by_name["transition_cached.mp3"]["Grouping"], "#Pop")
             self.assertEqual(by_name["transition_cached.mp3"]["Comment"], "")
 
 

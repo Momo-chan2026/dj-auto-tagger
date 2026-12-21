@@ -171,7 +171,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **World ジャンルのルール**: ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**。必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください。`World` は、**スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ**使用してください。
    - **Transition ジャンルの特別ルール**:
      - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall`, `R & B` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
-     - `Transition` の元ジャンルは `comment` に入れず、**`grouping` に `#` タグとして入れてください**（例: `Hip Hop` -> `#HipHop`、`Main Stream` -> `#MainStream`、`R & B` -> `#R&B`、`Reggaeton` -> `#Reggaeton`、`Latin` -> `#Latin`、`House` -> `#House`、`Dancehall` -> `#Dancehall`）。ジャンル名の中の空白は詰め、`#` は1つだけにしてください。
+     - `Transition` の元ジャンルは `comment` に入れず、**`grouping` に `#` タグとして入れてください**（例: `Hip Hop` -> `#HipHop`、`Main Stream` -> `#Pop`、`R & B` -> `#R&B`、`Reggaeton` -> `#Reggaeton`、`Latin` -> `#Latin`、`House` -> `#House`、`Dancehall` -> `#Dancehall`）。ただし `Main Stream` のときは **`#Pop`** を使ってください（Transition で Main Stream の曲は `#Pop` を使うルール）。ジャンル名の中の空白は詰め、`#` は1つだけにしてください。
    - **House / Latin House の厳格ルール（必須）**: `House` / `Latin House` は、明確な four-on-the-floor のハウスビート（目安 BPM 118〜132）がある曲、または曲名・ファイル名に `(House Edit)` / `(House Remix)` が明記されている曲にのみ使ってください。R&B グルーヴのポップス・ボーイバンド系ポップ（目安 BPM 90〜110、例: JYT「Which One」）は絶対に `House` に分類しないでください。その場合は `R & B`（ポップ寄りなら grouping に `#Pop` を付ける）または `Main Stream` を選んでください。
    - **`EDM` の厳格ルール（必須）**: `EDM` は、本物のエレクトロニック・ダンス・ミュージック（Big Room、Festival EDM、Dubstep、Future Bass、Progressive House 等の明確な EDM サウンド）か、曲名・ファイル名に `(EDM Remix)` と明記されている曲にのみ使ってください。Hip Hop や R & B の曲を DJ リミックス／エディットしたもの（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」や、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、たとえダンス向けのリミックスであっても絶対に `EDM` に分類しないでください（土台のジャンル `Hip Hop` / `R & B` を選んでください）。
    - **日本のアーティストの特別ルール**:
@@ -195,7 +195,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - 表記ゆれを防ぐため、まず以下の【登録済みハッシュタグDB】から当てはまるものを優先して使ってください:
 {tag_lines}
    - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
-   - **Transition のグループタグ（必須）**: `genre` が `Transition` の場合は、元ジャンル（`transition_genre`）をスペースなしの `#` タグ（例: `Hip Hop` -> `#HipHop`, `Main Stream` -> `#MainStream`, `R & B` -> `#R&B`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）にして `grouping` に必ず含めてください。元ジャンルは `comment` には書かないでください。
+   - **Transition のグループタグ（必須）**: `genre` が `Transition` の場合は、元ジャンル（`transition_genre`）をスペースなしの `#` タグ（例: `Hip Hop` -> `#HipHop`, `Main Stream` -> `#Pop`, `R & B` -> `#R&B`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）にして `grouping` に必ず含めてください。ただし元ジャンルが `Main Stream` のときは `#Pop` を使ってください。元ジャンルは `comment` には書かないでください。
    - **Hip Hop ジャンルの必須ルール**:
      - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
    - **`#LatinPop` の必須ルール**:
@@ -217,7 +217,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
 5. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
    - ※サンプリング元ネタの自動記載は誤判定防止のため行いません（元ネタは書かないでください）。
-   - **Transition の元ジャンルは `comment` に入れないでください**: `Transition` ジャンルの元ジャンル（`Hip Hop` / `Main Stream` など）は `grouping` に `#HipHop` のようなハッシュタグとして入れるルールです。`comment` には書かないでください。
+   - **Transition の元ジャンルは `comment` に入れないでください**: `Transition` ジャンルの元ジャンル（`Hip Hop` / `Main Stream` など）は `grouping` に `#HipHop` のようなハッシュタグとして入れるルールです（`Main Stream` は `#Pop`）。`comment` には書かないでください。
    - **雰囲気絵文字は厳格に精査し、100%明確に当てはまる場合だけ記載してください（迷ったら必ず付けない・全曲に付ける必要はありません。当てはまるものがなければ空文字 `""` にしてください。最大1〜2個まで）**:
      - `🌱`: TikTok等での最新バイラル曲・Z世代/若者向けトレンド曲と明確に分かるもののみ（定番曲・過去曲には付けない）
      - `🍑`: TwerkやPerreoなど、明確にお尻を振る系・セクシーなフロア曲のみ
@@ -290,13 +290,36 @@ def format_transition_title(raw_title: str, filename: str) -> str:
     return base
 
 
+MAINSTREAM_TRANSITION_TAG = "#Pop"
+
+
+def is_mainstream_name(value: str) -> bool:
+    """Main Stream の表記ゆれ（"MainStream" / "#MainStream" / 大文字小文字・空白の違い）を吸収して判定する。"""
+    text = unicodedata.normalize("NFKC", value or "").strip().lstrip("#").strip()
+    return _compact_slug(text) == "mainstream"
+
+
+def strip_mainstream_tag(grouping: str) -> str:
+    """grouping から `#MainStream` 系タグを取り除く（Transition 元ジャンルが Main Stream のとき `#Pop` に置き換える用）。"""
+    parts = []
+    for raw in (grouping or "").split(","):
+        s = raw.strip()
+        if not s or is_mainstream_name(s):
+            continue
+        if s not in parts:
+            parts.append(s)
+    return ", ".join(parts)
+
+
 def format_transition_genre_tag(trans_genre: str) -> str:
     """Transition の元ジャンル名を grouping 用の #タグに整形する（Python 3.9 互換）。
 
     - 前後の空白を除去し、空なら "" を返す
-    - ジャンル名の中の空白を詰める（"Hip Hop" -> "#HipHop", "Main Stream" -> "#MainStream",
+    - ジャンル名の中の空白を詰める（"Hip Hop" -> "#HipHop",
       "R & B" -> "#R&B", "J Rap" -> "#JRap", "Latin House" -> "#LatinHouse",
       "J-Pop" -> "#J-Pop", "K-Pop" -> "#K-Pop", "Reggaeton" -> "#Reggaeton"）
+    - Main Stream のときは "#Pop" を返す（"Main Stream" / "MainStream" / "#MainStream"、
+      大文字小文字・空白の違いを問わない。2026-12-22 仕様変更）
     - AI がすでに "#" を付けていても二重にならないようにする
     """
     text = unicodedata.normalize("NFKC", trans_genre or "").strip()
@@ -306,6 +329,8 @@ def format_transition_genre_tag(trans_genre: str) -> str:
     compact = re.sub(r"\s+", "", text)
     if not compact:
         return ""
+    if is_mainstream_name(compact):
+        return MAINSTREAM_TRANSITION_TAG
     return "#" + compact
 
 
@@ -1817,6 +1842,9 @@ def main():
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:
                 # Transition の元ジャンルはコメントではなくグループ（Grouping）に #タグとして入れる（2026-12-22 仕様変更）
+                # 元ジャンルが Main Stream のときは #MainStream ではなく #Pop を付ける（2026-12-22 ユーザー指定）
+                if is_mainstream_name(trans_genre):
+                    merged_group = strip_mainstream_tag(merged_group)
                 trans_tag = normalize_latin_accents(format_transition_genre_tag(trans_genre))
                 if trans_tag:
                     merged_group = merge_comma_tags(merged_group, trans_tag)

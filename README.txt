@@ -42,6 +42,28 @@
    ※既存のグループタグ（#Pop など）は消さず、末尾に「, #SNSTrend」を足すだけです
    ※新しくダウンロードして「2_run_tagger.command」でタグ付け → ミュージックに入れる曲にも、配信リストと一致すれば自動で #SNSTrend が付きます
 
+■ ミュージックで変更したタグ（Grouping / Comment / Genre）を Serato に反映する（4_sync_music_to_serato.command）
+- macOS の「ミュージック」で Grouping（グループ）や Comment（コメント）を変更しても、Serato DJ Pro に反映されないことがあるための同期ツールです。
+  （ミュージックは MP3 に GRP1（Grouping）や言語違いの COMM・ID3v2.4 で書き込むことがあり、Serato が読む TIT1 / COMM(lang='eng', desc='') / TCON（ID3v2.3）と食い違うためです）
+1. ミュージックで反映したい曲を選択する（選択しない場合は、直近24時間以内に「ミュージック」で曲情報を変更した曲が対象になります）
+2. 「4_sync_music_to_serato.command」をダブルクリック（初回は右クリック →「開く」）
+   ※初めて使うときは macOS から「ターミナル」が「ミュージック」を操作してよいか聞かれます。「OK」を押してください
+     （出てこない・許可されていない場合は、システム設定 → プライバシーとセキュリティ → オートメーション で「ターミナル」の「ミュージック」をオンに）
+   ※「4_sync_music_to_serato.command」が見つからないときは、先に「2_run_tagger.command」を一度起動するか、ターミナルで `git pull` して最新版を取得してください
+3. 書き込みが必要な曲の番号付きリスト（Genre / Group / Comment の書き込む値と、変更がある場合は現在の値）が表示されます
+   ※すでに Serato 向けタグと一致している曲は自動でスキップします
+   ※WAV など対応していない形式、クラウドのみの曲、見つからないファイルはスキップして件数を表示します
+4. 全部反映 → `y` + Enter ／ 一部スキップ → スキップしたい番号（例: `3` や `3, 7`） ／ やめる → `n` + Enter
+   ※何も入れずに Enter（空Enter）では終了しません（もう一度入力を受け付けます）
+   ※30分間入力がない場合は自動で終了します（`--confirm-timeout <分>` で変更、`0` でタイムアウトなし）
+5. 完了後、Serato DJ Pro で対象の曲を選んで 右クリック → 「Re-scan File Information」（または Serato を再起動）を押すと反映されます
+- 仕組み:
+  ・MP3 / AIFF: Grouping を `TIT1`（ミュージック用に `GRP1` も同じ値に）、Comment を `COMM(lang='eng', desc='')`、Genre を `TCON` に、ID3v2.3 で書き込みます
+    （言語違い・説明違いの COMM は整理し、すでに入っている他のタグは保持します）
+  ・M4A / AAC: `©grp` / `©cmt` / `©gen` を書き込みます
+  ・ミュージック側で空にした項目は、ファイル側の該当タグも削除します
+  ・内容の確認だけしたい場合は `--dry-run`、対象期間を変えたい場合は `--hours <時間>`（既定 24）を付けて実行できます
+
 ■ GitHubで自動更新する場合（初回だけ・ファイル置き換え不要になります）
 1. GitHubから「dj-auto-tagger」フォルダを取得する（初回だけ）
    「ターミナル」を開いて、下の5行を1行ずつコピペして Enter
@@ -148,7 +170,7 @@
    - `Dancehall` / `Reggae` の曲の Riddim 名は、AIの記憶では書かず、2段階目の Google 検索で確認できた場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（確認できなければ書かない、`Riddim` の二重表記は自動整形）。検索で確定した Riddim は、既存コメント内の Riddim 表記と入れ替え（二重記載は残さない）
 
 6. GitHub 自動アップデート
-   - `2_run_tagger.command` / `3_tag_itunes_snstrend.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得（配信曲リスト `pickle_trend_tracks.json` もここで更新される）
+   - `2_run_tagger.command` / `3_tag_itunes_snstrend.command` / `4_sync_music_to_serato.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得（配信曲リスト `pickle_trend_tracks.json` もここで更新される）
    - 新規タグ付けは `dj_tagger.py`、既存ライブラリは `3_tag_itunes_snstrend.command`（`itunes_snstrend_tagger.py`）が担当。照合ロジックは `snstrend_match.py` に共通化
    - `gemini_api_key.txt` / `tag_log.csv` / `.dj_tagger_cache.json` 等は `.gitignore` で除外し、GitHub へは送信しない
 
@@ -203,6 +225,19 @@
    - `LATIN_POP_FALLBACK_GENRE` を `World` → `Main Stream` に変更（AIが誤って `Latin Pop` を返した場合や元ファイルの genre が `Latin Pop` だった場合の振り替え先）
    - `hashtags_db.csv` の `#LatinPop` / `#Navidad` の例ジャンルから `World` を除去
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-7. ミュージック→Serato タグ同期（2026-12-21〜・music_to_serato_sync.py / 4_sync_music_to_serato.command）
+   - ミュージック(iTunes)で Grouping / Comment を変更しても Serato DJ Pro に反映されない問題（MP3 の GRP1・言語違いの COMM・ID3v2.4 と、Serato が読む TIT1 / COMM(lang='eng', desc='') / TCON（ID3v2.3）の不一致）を解消する同期ツールを追加
+   - 対象曲: ミュージックで選択中の曲（`selection`）。未選択なら直近 `--hours` 時間（既定24）以内に更新された曲（`modification date` が新しい曲）を AppleScript（タイムアウト300秒）で読み出す
+   - 読み出す項目: persistent ID / 曲名 / アーティスト / Genre / Grouping / Comment / POSIX path（1曲ずつ try で安全に読み出し、ローカルファイルがないクラウド曲はスキップして件数を表示）
+   - ファイル側（mutagen）:
+     ・MP3 / AIFF: `TIT1`（Grouping・UTF-16）と `GRP1`（同じ値に揃える）・`COMM(lang='eng', desc='')`・`TCON` を ID3v2.3 で書き込み。言語違い・説明違いの COMM は整理して消す。空にした項目は該当タグを削除
+     ・M4A / AAC: `©grp` / `©cmt` / `©gen` を更新（空なら削除）
+     ・すでに Serato 向けタグと一致している曲は書き込み不要としてスキップ（ID3v2.4 や不要な COMM が残っている曲は書き換えて整える）
+     ・WAV など対応していない形式・見つからないファイル・読み込めないファイルは理由を表示してスキップ
+   - 書き込み前に番号付き一覧（Artist - Title、Genre / Group / Comment の書き込む値と現在の値）を表示し、`y` / スキップ番号 / `n` の確認（confirm_prompt 共通・30分タイムアウト・`--confirm-timeout`・`--dry-run` 対応）を経てから書き込む
+   - 完了後に「Seratoで対象の曲を選んで 右クリック → Re-scan File Information（またはSeratoを再起動）」の案内を表示
+   - `4_sync_music_to_serato.command` を追加（最新版の自動取得・hashtags_db.csv の引き継ぎ・python3 確認・Enterキーで閉じる）。ユニットテスト30件追加（計159件）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

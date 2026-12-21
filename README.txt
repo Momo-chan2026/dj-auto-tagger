@@ -110,6 +110,11 @@
      ・これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップス等）は、曲調に合わせて他の許可ジャンルへ振り分け（例: ダンス・ポップ調 → `Main Stream` / `Dance`、R&B寄り → `R & B`、レゲエトン／デンボウ調 → `Reggaeton`、ラテン・アフロ → `Latin Afro`、ラテン・ハウス → `Latin House`、バチャータ → `Bachata`、サルサ → `Salsa`、その他のラテン歌モノ・伝統系 → `World`）
      ・そのうえで、グループ欄に `#LatinPop` を必ず付与する
      ・AIが誤って `genre` に `Latin Pop` を返した場合も、プログラム側で `World` に振り替えてグループ欄に `#LatinPop` を自動追記する（元ファイルの genre が `Latin Pop` だった場合も同様）
+   - Salsa / Bachata / Merengue / Cumbia 優先ルール（2026-12-21〜・絶対）
+     ・ラテン界のポップス的知名度があるアーティスト（Marc Anthony / Gilberto Santa Rosa / Victor Manuelle / Romeo Santos / Aventura / Juan Luis Guerra / Elvis Crespo 等）の楽曲でも、曲調・リズムが Salsa（クラベ・ピアノのモントゥーノ・コンガ／ティンバレス／ホーンセクションのサルサリズム。例: Marc Anthony「Palabras Del Alma」）／ Bachata（レキントギター＋ボンゴ／グイラ）／ Merengue ／ Cumbia なら、絶対に `#LatinPop` や `World` / `Main Stream` に逃げず、必ず `genre` を `Salsa` / `Bachata` / `Merengue` / `Cumbia` にする
+     ・`#LatinPop` は純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、Salsa / Bachata / Merengue / Cumbia の曲には付けない
+     ・AIが上記ジャンルに `#LatinPop` を付けてしまった場合や、既存のグループ欄に `#LatinPop` が残っている場合も、プログラム側（`strip_latinpop_tag()`）で自動的に除去する
+     ・Salsa の国タグ（`[PR🇵🇷]` 等）＋サブジャンル（`Dura` / `Romantica`）の付与ルールは従来どおり
    - 洋楽ポップス・Top40系: 「Pop」は使わず「Main Stream」に統一（ただし Hip Hop / R&B ベースのクロスオーバー曲は土台のジャンルを選び、ポップ要素があればグループ欄に `#Pop` を付与）
    - タイトル／ファイル名に `(House Edit)` や `Transition` 等のジャンル・用途表記がある場合はそのジャンルを優先
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
@@ -127,7 +132,7 @@
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
-     ・`#LatinPop`（2026-12-21〜）: ラテンポップス・スペイン語圏のポップス／歌モノには必ず付与（`genre` には `Latin Pop` を使わず、`Main Stream` / `World` / `Reggaeton` 等へ振り分けたうえで付ける）
+     ・`#LatinPop`（2026-12-21〜）: ラテンポップス・スペイン語圏のポップス／歌モノには必ず付与（`genre` には `Latin Pop` を使わず、`Main Stream` / `World` / `Reggaeton` 等へ振り分けたうえで付ける）。ただし Salsa / Bachata / Merengue / Cumbia の曲には絶対に付けない（付いていたらプログラム側で除去）
      ・`#Navidad`: スペイン語のクリスマスソング（`Navidad` / `Villancico` などラテン・スペイン語圏のクリスマス曲）には必ず付与（`Latin Pop` は廃止したので使わない）
        （クリスマスタグは上の1〜3個の枠内で、Hip Hopの地域タグや `#Pop` などと併用可。例: `#Christmas, #Pop`。英語・スペイン語以外のクリスマス曲は通常ルールどおり）
      ・`#SNSTrend`（2026-12-21〜）: ピクルが毎朝配信するDJ向けトレンド曲専用。AIの判断では付けず、`pickle_trend_tracks.json`（配信曲リスト）との照合でプログラムが自動付与
@@ -178,6 +183,14 @@
    - これまで `Latin Pop` に分類していた曲は、曲調に合わせて他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` / `World` 等）へ振り分け、グループ欄に `#LatinPop` を必ず付与するよう AI へのプロンプト（genre と grouping のルール、クリスマス曲の例）を更新
    - AIが誤って `genre` に `Latin Pop` を返したときの安全策として、`resolve_genre()` で `World` に振り替え、`ensure_latinpop_tag()` でグループ欄に `#LatinPop` を自動追記（`#latinpop` 等の表記ゆれは `#LatinPop` に統一・重複追記なし。元ファイルの genre が `Latin Pop` だった場合も同じ）
    - `hashtags_db.csv` に `#LatinPop` を追加し、`#Navidad` / `#SNSTrend` の例ジャンルから `Latin Pop` を除去
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-5. Salsa / Bachata / Merengue / Cumbia 判定の優先ルール強化（2026-12-21〜）
+   - Marc Anthony「Palabras Del Alma」が Latin Pop（#LatinPop）に分類されたとのユーザー指摘を受け、プロンプトの `2. genre` と `#LatinPop` ルールに「Salsa / Bachata / Merengue / Cumbia 優先ルール（絶対）」を追加
+   - ラテン界のポップス的知名度があるアーティスト（Marc Anthony, Gilberto Santa Rosa, Victor Manuelle, Romeo Santos, Aventura, Juan Luis Guerra, Elvis Crespo 等）でも、曲調が Salsa（クラベ・ピアノのモントゥーノ・コンガ／ティンバレス／ホーンセクション）／ Bachata（レキントギター＋ボンゴ／グイラ）／ Merengue ／ Cumbia なら、`#LatinPop` や `World` / `Main Stream` に逃げず必ず `Salsa` / `Bachata` / `Merengue` / `Cumbia` を選ぶよう明記
+   - `#LatinPop` は純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、Salsa / Bachata / Merengue / Cumbia には付けないよう明記（Salsa の国タグ＋サブジャンルのルールは従来どおり）
+   - プログラム側の安全策として `is_latin_pop_excluded_genre()` / `strip_latinpop_tag()` を追加：`genre` が Salsa / Bachata / Merengue / Cumbia の場合は、AIが付けた `#LatinPop` や既存グループ欄に残っていた `#LatinPop` を自動的に除去（実音再確認でジャンルが変わった場合も同様）
+   - `hashtags_db.csv` の `#LatinPop` 説明に「Salsa / Bachata / Merengue / Cumbia には付けない」を追記
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）

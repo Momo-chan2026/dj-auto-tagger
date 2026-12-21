@@ -9,7 +9,7 @@ hashtag,description,example_genres
 #Indie,インディーポップ／ロック寄りのおしゃれで個性的なラウンジ向きサウンド,Main Stream / Rock
 #Jap-R&B,日本のR&B（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
 #Jap-Reggae,日本のレゲエ（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
-#LatinPop,ラテンポップス・スペイン語圏のポップス／歌モノ（genre には Latin Pop を使わず Main Stream / World / Reggaeton 等へ振り分け、このタグを付与）,Main Stream / World / Reggaeton / R & B / Dance
+#LatinPop,ラテンポップス・スペイン語圏のポップス／歌モノ（genre には Latin Pop を使わず Main Stream / World / Reggaeton 等へ振り分け、このタグを付与。Salsa / Bachata / Merengue / Cumbia には付けない）,Main Stream / World / Reggaeton / R & B / Dance
 #Midwest,シカゴ・デトロイト・セントルイスなどアメリカ中西部発のHip Hop,Hip Hop
 #Navidad,スペイン語のクリスマスソング（Navidad / Villancico などラテン・スペイン語圏のクリスマス曲）,Main Stream / World / Salsa / Bachata / Reggaeton / Dance
 #NeoSoul,ジャズやR&Bをベースにした温かみのあるソウルフルで大人っぽい曲,R & B

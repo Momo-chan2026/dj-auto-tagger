@@ -171,6 +171,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **World ジャンルのルール**: ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**。必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください。`World` は、**スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ**使用してください。
    - **Transition ジャンルの特別ルール**:
      - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
+   - **House / Latin House の厳格ルール（必須）**: `House` / `Latin House` は、明確な four-on-the-floor のハウスビート（目安 BPM 118〜132）がある曲、または曲名・ファイル名に `(House Edit)` / `(House Remix)` が明記されている曲にのみ使ってください。R&B グルーヴのポップス・ボーイバンド系ポップ（目安 BPM 90〜110、例: JYT「Which One」）は絶対に `House` に分類しないでください。その場合は `R & B`（ポップ寄りなら grouping に `#Pop` を付ける）または `Main Stream` を選んでください。
    - **日本のアーティストの特別ルール**:
      - 子供向けの曲（`Kids`）以外は、必ず **`J Rap`** または **`J-Pop`** のどちらかに分類してください（他の洋楽ジャンルには入れない）。
      - **J Rap**: 日本語のヒップホップ・R&B・レゲエが対象。
@@ -716,6 +717,59 @@ def apply_salsa_country_override(grouping: str, artist: str) -> str:
     if not inserted:
         parts.insert(0, tag)
     return ", ".join(parts)
+
+
+# --- House 判定厳格化（2026-12-22〜） ---
+# JYT「Which One」のような R&B グルーヴのポップス・ボーイバンド系ポップを
+# AI が House と誤判定しても、明示的な House Remix / House Edit 等でない限り R & B に直す。
+HOUSE_GENRES = ("House", "Latin House")
+HOUSE_GUARD_ARTISTS = ("jyt",)  # JYT (Just Your Type)
+JYT_NON_HOUSE_TITLE_RE = re.compile(r"which\s*one", re.IGNORECASE)
+# 曲名・ファイル名に明示的なハウス系リミックス／エディット表記があるか
+# （例: House Remix, House Edit, Club Mix, Tech House, Afro House）
+HOUSE_REMIX_MARKER_RE = re.compile(r"(?:house|club\s*(?:mix|edit))", re.IGNORECASE)
+
+
+def is_house_genre(value: str) -> bool:
+    """House / Latin House（大文字小文字・空白の違いを吸収）か。"""
+    return _compact_slug(value) in ("house", "latinhouse")
+
+
+def normalize_house_artist_key(artist: str) -> str:
+    """アーティスト名を照合用に正規化（小文字・アクセント除去・記号除去・feat.等は先頭のみ）。"""
+    text = normalize_latin_accents(artist or "").lower()
+    primary = re.split(r"\s*(?:feat\.?|ft\.?|with\b|&|\+|,|/)\s*", text)[0]
+    return re.sub(r"[^a-z0-9]+", "", primary)
+
+
+def is_jyt_which_one(artist: str, title: str, filename: str = "") -> bool:
+    """アーティストが JYT（正規化一致）で、曲名またはファイル名に Which One を含むか。"""
+    if normalize_house_artist_key(artist) not in HOUSE_GUARD_ARTISTS:
+        return False
+    combined = unicodedata.normalize("NFKC", f"{title or ''} {filename or ''}")
+    return bool(JYT_NON_HOUSE_TITLE_RE.search(combined))
+
+
+def has_house_remix_marker(title: str, filename: str = "") -> bool:
+    """曲名・ファイル名に House Remix / House Edit / Club Mix / Tech House 等の表記があるか。"""
+    combined = unicodedata.normalize("NFKC", f"{title or ''} {filename or ''}")
+    return bool(HOUSE_REMIX_MARKER_RE.search(combined))
+
+
+def apply_house_genre_guard(genre: str, artist: str, title: str, filename: str = "") -> str:
+    """JYT「Which One」の原曲が House / Latin House と判定されたら R & B に上書きする。
+
+    - 曲名・ファイル名に House Remix / House Edit / Club Mix / Tech House / Afro House などの
+      明示的なハウス系表記がある場合は、実際のハウスリミックスとして House のまま残す。
+    - それ以外のアーティスト・曲には一切影響しない。
+    """
+    if not is_house_genre(genre):
+        return genre
+    if not is_jyt_which_one(artist, title, filename):
+        return genre
+    if has_house_remix_marker(title, filename):
+        return genre
+    return "R & B"
 
 
 def resolve_genre(ai_genre: str, meta_genre: str = "") -> tuple:
@@ -1632,6 +1686,10 @@ def main():
                 new_artist = artist_exact_map[exact_key]
             new_artist = normalize_latin_accents(new_artist)
             new_genre, ai_latin_pop = resolve_genre(r.get("genre"), meta["genre"])
+            # JYT「Which One」の原曲を House / Latin House と判定した場合は R & B に直す
+            # （AI出力・元ファイルの genre・キャッシュ済み結果のどれでもここで補正される）
+            new_genre = apply_house_genre_guard(new_genre, meta["artist"], meta["title"], meta.get("filename", fpath.name))
+            new_genre = apply_house_genre_guard(new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
             new_album_artist = resolve_album_artist_en(
                 meta.get("album_artist", ""),
                 meta.get("artist", ""),

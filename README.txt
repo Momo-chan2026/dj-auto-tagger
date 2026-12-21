@@ -280,6 +280,13 @@
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
    - ユニットテスト10件追加（計231件）
 
+7-10. House 判定の厳格化（JYT「Which One」を House にしない）（2026-12-22〜）
+   - ユーザー報告「JYTもHouseじゃない。これはどう考えてもR&BかMain Streamだね」を受け、House の過剰判定を修正
+   - プロンプトの genre ルールに「House / Latin House の厳格ルール（必須）」を追加：`House` / `Latin House` は明確な four-on-the-floor のハウスビート（目安 BPM 118〜132）がある曲、または曲名・ファイル名に `(House Edit)` / `(House Remix)` が明記されている曲にのみ使用。R&B グルーヴのポップス・ボーイバンド系ポップ（目安 BPM 90〜110、例: JYT「Which One」）は `House` にしない（`R & B`（ポップ寄りなら `#Pop`）または `Main Stream`）
+   - プログラム側の安全策として `is_house_genre()` / `is_jyt_which_one()` / `has_house_remix_marker()` / `apply_house_genre_guard()` を追加。アーティストが `JYT`（正規化一致、`J.Y.T.` や `feat.` 付きも可）で曲名・ファイル名に `Which One` を含み、かつ House Remix / House Edit / Club Mix / Tech House / Afro House などの明示的な表記がない場合は、AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも `House` / `Latin House` → `R & B` に上書きする（実際の `(House Remix)` や他アーティストの House 曲はそのまま）
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+   - ユニットテスト9件追加（計240件）
+
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）
    - 空のまま Enter（空Enter）を押しても終了せず、「空Enterでは終了しません。反映する場合は y、終了する場合は n を入力してください:」と表示してもう一度入力を受け付ける

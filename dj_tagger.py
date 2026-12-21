@@ -170,8 +170,10 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **Salsa / Bachata / Merengue / Cumbia 優先ルール（絶対）**: ラテン界のポップス的知名度があるアーティスト（例: Marc Anthony, Gilberto Santa Rosa, Victor Manuelle, Romeo Santos, Aventura, Juan Luis Guerra, Elvis Crespo 等）の楽曲であっても、曲調・リズムが **Salsa**（クラベ、ピアノのモントゥーノ、コンガ／ティンバレス、ホーンセクションのサルサリズム。例: Marc Anthony「Palabras Del Alma」等）、**Bachata**（レキントギター＋ボンゴ／グイラ）、**Merengue**、**Cumbia** である場合は、絶対に `#LatinPop` や `World` / `Main Stream` に逃げず、必ず `genre` に **`Salsa` / `Bachata` / `Merengue` / `Cumbia`** を選んでください。`#LatinPop` はあくまで純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、**Salsa や Bachata（Merengue / Cumbia も）の楽曲には `#LatinPop` を付けないでください**。
    - **World ジャンルのルール**: ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**。必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください。`World` は、**スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ**使用してください。
    - **Transition ジャンルの特別ルール**:
-     - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
+     - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall`, `R & B` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
+     - `Transition` の元ジャンルは `comment` に入れず、**`grouping` に `#` タグとして入れてください**（例: `Hip Hop` -> `#HipHop`、`Main Stream` -> `#MainStream`、`R & B` -> `#R&B`、`Reggaeton` -> `#Reggaeton`、`Latin` -> `#Latin`、`House` -> `#House`、`Dancehall` -> `#Dancehall`）。ジャンル名の中の空白は詰め、`#` は1つだけにしてください。
    - **House / Latin House の厳格ルール（必須）**: `House` / `Latin House` は、明確な four-on-the-floor のハウスビート（目安 BPM 118〜132）がある曲、または曲名・ファイル名に `(House Edit)` / `(House Remix)` が明記されている曲にのみ使ってください。R&B グルーヴのポップス・ボーイバンド系ポップ（目安 BPM 90〜110、例: JYT「Which One」）は絶対に `House` に分類しないでください。その場合は `R & B`（ポップ寄りなら grouping に `#Pop` を付ける）または `Main Stream` を選んでください。
+   - **`EDM` の厳格ルール（必須）**: `EDM` は、本物のエレクトロニック・ダンス・ミュージック（Big Room、Festival EDM、Dubstep、Future Bass、Progressive House 等の明確な EDM サウンド）か、曲名・ファイル名に `(EDM Remix)` と明記されている曲にのみ使ってください。Hip Hop や R & B の曲を DJ リミックス／エディットしたもの（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」や、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、たとえダンス向けのリミックスであっても絶対に `EDM` に分類しないでください（土台のジャンル `Hip Hop` / `R & B` を選んでください）。
    - **日本のアーティストの特別ルール**:
      - 子供向けの曲（`Kids`）以外は、必ず **`J Rap`** または **`J-Pop`** のどちらかに分類してください（他の洋楽ジャンルには入れない）。
      - **J Rap**: 日本語のヒップホップ・R&B・レゲエが対象。
@@ -193,6 +195,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - 表記ゆれを防ぐため、まず以下の【登録済みハッシュタグDB】から当てはまるものを優先して使ってください:
 {tag_lines}
    - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
+   - **Transition のグループタグ（必須）**: `genre` が `Transition` の場合は、元ジャンル（`transition_genre`）をスペースなしの `#` タグ（例: `Hip Hop` -> `#HipHop`, `Main Stream` -> `#MainStream`, `R & B` -> `#R&B`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）にして `grouping` に必ず含めてください。元ジャンルは `comment` には書かないでください。
    - **Hip Hop ジャンルの必須ルール**:
      - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
    - **`#LatinPop` の必須ルール**:
@@ -214,6 +217,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
 5. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
    - ※サンプリング元ネタの自動記載は誤判定防止のため行いません（元ネタは書かないでください）。
+   - **Transition の元ジャンルは `comment` に入れないでください**: `Transition` ジャンルの元ジャンル（`Hip Hop` / `Main Stream` など）は `grouping` に `#HipHop` のようなハッシュタグとして入れるルールです。`comment` には書かないでください。
    - **雰囲気絵文字は厳格に精査し、100%明確に当てはまる場合だけ記載してください（迷ったら必ず付けない・全曲に付ける必要はありません。当てはまるものがなければ空文字 `""` にしてください。最大1〜2個まで）**:
      - `🌱`: TikTok等での最新バイラル曲・Z世代/若者向けトレンド曲と明確に分かるもののみ（定番曲・過去曲には付けない）
      - `🍑`: TwerkやPerreoなど、明確にお尻を振る系・セクシーなフロア曲のみ
@@ -284,6 +288,25 @@ def format_transition_title(raw_title: str, filename: str) -> str:
             rest = re.sub(r"\s{2,}", " ", rest).strip(" -–/,:;")
             return f"{bpm_prefix} {rest}".strip() if rest else bpm_prefix
     return base
+
+
+def format_transition_genre_tag(trans_genre: str) -> str:
+    """Transition の元ジャンル名を grouping 用の #タグに整形する（Python 3.9 互換）。
+
+    - 前後の空白を除去し、空なら "" を返す
+    - ジャンル名の中の空白を詰める（"Hip Hop" -> "#HipHop", "Main Stream" -> "#MainStream",
+      "R & B" -> "#R&B", "J Rap" -> "#JRap", "Latin House" -> "#LatinHouse",
+      "J-Pop" -> "#J-Pop", "K-Pop" -> "#K-Pop", "Reggaeton" -> "#Reggaeton"）
+    - AI がすでに "#" を付けていても二重にならないようにする
+    """
+    text = unicodedata.normalize("NFKC", trans_genre or "").strip()
+    if not text:
+        return ""
+    text = text.lstrip("#").strip()
+    compact = re.sub(r"\s+", "", text)
+    if not compact:
+        return ""
+    return "#" + compact
 
 
 def normalize_valid_year(val) -> str:
@@ -770,6 +793,76 @@ def apply_house_genre_guard(genre: str, artist: str, title: str, filename: str =
     if has_house_remix_marker(title, filename):
         return genre
     return "R & B"
+
+
+# --- EDM 判定の厳格化（2026-12-22〜） ---
+# Hip Hop / R&B 曲の DJ リミックス（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」）を
+# EDM と誤判定しても、明示的な EDM Remix / Dubstep / Future Bass 表記がなければ Hip Hop に直す。
+EDM_GUARD_ARTISTS = ("kanyewest", "ye")
+FATHER_STRETCH_TITLE_RE = re.compile(r"father\s*stretch\s*my\s*hands", re.IGNORECASE)
+EDM_REMIX_MARKER_RE = re.compile(r"(?:edm\s*(?:remix|edit|mix|bootleg)|dubstep|future\s*bass)", re.IGNORECASE)
+HIPHOP_REGION_TAGS = ("#eastcoast", "#westcoast", "#south", "#atlanta", "#midwest", "#canada", "#uk")
+MIDWEST_TAG = "#Midwest"
+
+
+def is_edm_genre(value: str) -> bool:
+    """EDM（大文字小文字・空白の違いを吸収）か。"""
+    return _compact_slug(value) == "edm"
+
+
+def normalize_edm_artist_key(artist: str) -> str:
+    """アーティスト名を照合用に正規化（小文字・アクセント除去・記号除去・共演表記は先頭のみ）。"""
+    text = normalize_latin_accents(artist or "").lower()
+    primary = re.split(r"\s*(?:feat\.?|ft\.?|with\b|and\b|&|\+|,|/)\s*", text)[0]
+    return re.sub(r"[^a-z0-9]+", "", primary)
+
+
+def is_kanye_father_stretch(artist: str, title: str, filename: str = "") -> bool:
+    """アーティストが Kanye West / Ye で、曲名またはファイル名に Father Stretch My Hands を含むか。"""
+    if normalize_edm_artist_key(artist) not in EDM_GUARD_ARTISTS:
+        return False
+    combined = unicodedata.normalize("NFKC", f"{title or ''} {filename or ''}")
+    return bool(FATHER_STRETCH_TITLE_RE.search(combined))
+
+
+def has_edm_remix_marker(title: str, filename: str = "") -> bool:
+    """曲名・ファイル名に EDM Remix / Dubstep / Future Bass などの明示的な表記があるか。"""
+    combined = unicodedata.normalize("NFKC", f"{title or ''} {filename or ''}")
+    return bool(EDM_REMIX_MARKER_RE.search(combined))
+
+
+def apply_edm_genre_guard(genre: str, artist: str, title: str, filename: str = "") -> str:
+    """Kanye West「Father Stretch My Hands」の非EDMリミックスが EDM と判定されたら Hip Hop に上書きする。
+
+    - 曲名・ファイル名に EDM Remix / Dubstep / Future Bass などの明示的な表記がある場合は EDM のまま残す。
+    - それ以外のアーティスト・曲には一切影響しない。
+    """
+    if not is_edm_genre(genre):
+        return genre
+    if not is_kanye_father_stretch(artist, title, filename):
+        return genre
+    if has_edm_remix_marker(title, filename):
+        return genre
+    return "Hip Hop"
+
+
+def has_hiphop_region_tag(grouping: str) -> bool:
+    """grouping に Hip Hop の地域タグ（#EastCoast / #Midwest 等）があるか。"""
+    for raw in (grouping or "").split(","):
+        if raw.strip().lower() in HIPHOP_REGION_TAGS:
+            return True
+    return False
+
+
+def ensure_kanye_midwest_tag(grouping: str, genre: str, artist: str, title: str, filename: str = "") -> str:
+    """Kanye West「Father Stretch My Hands」が Hip Hop のとき、地域タグが無ければ #Midwest を足す。"""
+    if (genre or "").strip() != "Hip Hop":
+        return grouping or ""
+    if not is_kanye_father_stretch(artist, title, filename):
+        return grouping or ""
+    if has_hiphop_region_tag(grouping):
+        return grouping or ""
+    return merge_comma_tags(grouping or "", MIDWEST_TAG)
 
 
 def resolve_genre(ai_genre: str, meta_genre: str = "") -> tuple:
@@ -1690,6 +1783,9 @@ def main():
             # （AI出力・元ファイルの genre・キャッシュ済み結果のどれでもここで補正される）
             new_genre = apply_house_genre_guard(new_genre, meta["artist"], meta["title"], meta.get("filename", fpath.name))
             new_genre = apply_house_genre_guard(new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
+            # Kanye West「Father Stretch My Hands」のDJリミックスを EDM と判定した場合は Hip Hop に直す
+            new_genre = apply_edm_genre_guard(new_genre, meta["artist"], meta["title"], meta.get("filename", fpath.name))
+            new_genre = apply_edm_genre_guard(new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
             new_album_artist = resolve_album_artist_en(
                 meta.get("album_artist", ""),
                 meta.get("artist", ""),
@@ -1714,10 +1810,16 @@ def main():
             # ※プロンプトの注意書きも更新済みなので prompt_rules_hash が変わり、旧キャッシュも無効になる
             merged_group = apply_salsa_country_override(merged_group, meta["artist"])
             merged_group = apply_salsa_country_override(merged_group, new_artist)
+            # Kanye West「Father Stretch My Hands」が Hip Hop になったとき、地域タグが無ければ #Midwest を足す
+            merged_group = ensure_kanye_midwest_tag(merged_group, new_genre, meta["artist"], meta["title"], meta.get("filename", fpath.name))
+            merged_group = ensure_kanye_midwest_tag(merged_group, new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
             ai_comment = (r.get("comment") or "").strip()
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:
-                ai_comment = merge_comma_tags(trans_genre, ai_comment)
+                # Transition の元ジャンルはコメントではなくグループ（Grouping）に #タグとして入れる（2026-12-22 仕様変更）
+                trans_tag = normalize_latin_accents(format_transition_genre_tag(trans_genre))
+                if trans_tag:
+                    merged_group = merge_comma_tags(merged_group, trans_tag)
             ai_comment = normalize_riddim_comment(ai_comment, new_genre)
             merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
 

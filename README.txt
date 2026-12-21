@@ -108,7 +108,7 @@
    ※動作確認して問題なければ、OLDのフォルダは削除してもOKです
 
 ============================================================
-■ 現在の仕様書（2026-12-21 更新）
+■ 現在の仕様書（2026-12-22 更新）
 ============================================================
 
 1. 対象ファイル・モデル
@@ -163,6 +163,13 @@
      ・`World` は、スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop` / `French` / `Afrobeats` / `Funki` / `Reggae` / `Dancehall` / `Soca` 等）に明確な受け皿がない場合のみ使用する
    - 洋楽ポップス・Top40系: 「Pop」は使わず「Main Stream」に統一（ただし Hip Hop / R&B ベースのクロスオーバー曲は土台のジャンルを選び、ポップ要素があればグループ欄に `#Pop` を付与）
    - タイトル／ファイル名に `(House Edit)` や `Transition` 等のジャンル・用途表記がある場合はそのジャンルを優先
+   - `EDM` の厳格ルール（必須・2026-12-22〜）
+     ・`EDM` は本物のエレクトロニック・ダンス・ミュージック（Big Room / Festival EDM / Dubstep / Future Bass / Progressive House 等の明確な EDM サウンド）か、曲名・ファイル名に `(EDM Remix)` と明記されている曲にのみ使用
+     ・Hip Hop / R & B 曲の DJ リミックス・エディット（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、ダンス向けのリミックスであっても `EDM` にせず、土台のジャンル（`Hip Hop` / `R & B`）を選ぶ
+     ・プログラム側の安全策として `apply_edm_genre_guard()` を追加：アーティストが Kanye West（`Ye` 含む）で曲名・ファイル名に `Father Stretch My Hands` を含み、`(EDM Remix)` / `Dubstep` / `Future Bass` 等の明示表記がなく `EDM` と判定された場合は `Hip Hop` に上書きし、グループ欄に Hip Hop の地域タグが無ければ `#Midwest` を追記（AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも補正）
+   - `Transition` ジャンルの元ジャンル（2026-12-22 仕様変更）
+     ・`genre` が `Transition` の曲は、元ジャンル（`Hip Hop` / `Main Stream` / `R & B` / `Reggaeton` / `Latin` / `House` / `Dancehall` 等）を `comment` 欄ではなく **グループ欄に `#` タグとして付与**（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#MainStream`, `Reggaeton` -> `#Reggaeton`）
+     ・プログラム側の `format_transition_genre_tag()` がジャンル名内の空白を詰めて `#` を1つに整形し（AIが `#Dancehall` のように `#` を付けていても二重にしない）、既存のグループタグは残して重複なく追記する。`comment` には元ジャンルを追加しない
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
      ・子供向け（Kids）以外はすべて「J Rap」または「J-Pop」に分類
      ・日本語ヒップホップ／R&B／レゲエ →「J Rap」
@@ -175,6 +182,7 @@
    - GitHub 自動更新時も、Mac側で自動追加されたタグを消さずに統合（`merge_hashtags_db.py`）
    - 個別制約:
      ・`Hip Hop` ジャンル: 必ず地域タグ（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` 等）を1つ付与
+     ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更）
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
@@ -185,9 +193,9 @@
        （新規タグ付けの `dj_tagger.py` と、既存ライブラリ用の `itunes_snstrend_tagger.py` の両方。既存のグループタグは残し、#SNSTrend を重複させない）
        （照合は `snstrend_match.py` に共通化。小文字・アクセント・feat./ft.・Remix/Edit/Radio Edit/Intro/Dirty/Clean の括弧・記号・スペースの表記ゆれを吸収した「曲名＋主アーティスト」で一致判定）
 
-5. コメント欄（雰囲気絵文字・Transition元ジャンル・Riddim）
+5. コメント欄（雰囲気絵文字・Riddim）
    - 既存のコメントを残したまま、厳格に精査して明確に当てはまる場合のみ雰囲気絵文字（🌱 🍑 ✂️ ☀️ ⛅️）を追記（無理に全曲へ付けない）
-   - `Transition` ジャンルの曲は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop` 等）もコメント欄へ追記
+   - `Transition` ジャンルの元ジャンルは 2026-12-22 の仕様変更でコメント欄には入れなくなりました（グループ欄に `#HipHop` のような #タグとして付与。上の3・4参照）
    - `Dancehall` / `Reggae` の曲の Riddim 名は、AIの記憶では書かず、2段階目の Google 検索で確認できた場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（確認できなければ書かない、`Riddim` の二重表記は自動整形）。検索で確定した Riddim は、既存コメント内の Riddim 表記と入れ替え（二重記載は残さない）
 
 6. GitHub 自動アップデート
@@ -286,6 +294,16 @@
    - プログラム側の安全策として `is_house_genre()` / `is_jyt_which_one()` / `has_house_remix_marker()` / `apply_house_genre_guard()` を追加。アーティストが `JYT`（正規化一致、`J.Y.T.` や `feat.` 付きも可）で曲名・ファイル名に `Which One` を含み、かつ House Remix / House Edit / Club Mix / Tech House / Afro House などの明示的な表記がない場合は、AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも `House` / `Latin House` → `R & B` に上書きする（実際の `(House Remix)` や他アーティストの House 曲はそのまま）
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
    - ユニットテスト9件追加（計240件）
+
+7-11. EDM 判定の厳格化と Transition 仕様変更（2026-12-22〜）
+   - フィードバック①「Kanye West『Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix (Dirty)』が EDM と判断されているけど、これは絶対 Hip Hop」を受けて、EDM の過剰判定を修正
+     ・プロンプトの genre ルールに「`EDM` の厳格ルール（必須）」を追加：`EDM` は本物のエレクトロニック・ダンス・ミュージック（Big Room / Festival EDM / Dubstep / Future Bass / Progressive House 等）か、曲名・ファイル名に `(EDM Remix)` と明記されている曲にのみ使用。Hip Hop / R & B 曲の DJ リミックス・エディット（例: Kanye West「Father Stretch My Hands, Pt. 1 - Lincoln Baio Remix」や、元のグルーヴが Hip Hop / R & B の DJ Intro / Club Remix 等）は、ダンス向けのリミックスであっても `EDM` に分類せず、土台のジャンル（`Hip Hop` / `R & B`）を選ぶ
+     ・プログラム側の安全策として `is_edm_genre()` / `is_kanye_father_stretch()` / `has_edm_remix_marker()` / `apply_edm_genre_guard()` / `has_hiphop_region_tag()` / `ensure_kanye_midwest_tag()` を追加：アーティストが `Kanye West`（`Ye` 含む、feat./& 付きも可）で曲名・ファイル名に `Father Stretch My Hands` を含み、`(EDM Remix)` / `Dubstep` / `Future Bass` 等の明示表記がなく `EDM` と判定された場合は `Hip Hop` に上書きし、`grouping` に Hip Hop 地域タグが無ければ `#Midwest` を追記（AI出力・元ファイルの genre・キャッシュ済み結果のいずれでも補正。明示表記がある曲や他アーティストの EDM 曲はそのまま）
+   - フィードバック②「Transition のトラックについて、申し訳ないけど仕様変更です。コメントにジャンルを入れるのではなく、グループにジャンル（#HipHop etc）を入れるように変更してください」を受けて、Transition の元ジャンルの出力先を変更
+     ・プロンプト（Transition ジャンルの特別ルール・grouping の必須ルール・comment ルール）を更新：`Transition` の元ジャンル（`transition_genre`）は `comment` に入れず、`grouping` に `#` タグとして入れる（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#MainStream`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）
+     ・`format_transition_genre_tag()` を追加（Python 3.9 互換）：前後の空白を除去し、空なら `""`、ジャンル名内の空白を詰めて `#` を1つだけ付ける（`Hip Hop` -> `#HipHop`, `Main Stream` -> `#MainStream`, `R & B` -> `#R&B`, `J Rap` -> `#JRap`, `Latin House` -> `#LatinHouse`, `J-Pop` -> `#J-Pop`, `K-Pop` -> `#K-Pop`, `Reggaeton` -> `#Reggaeton`。AIがすでに `#` を付けていても二重にしない）
+     ・`main()` の post-processing で、`new_genre == "Transition"` かつ `trans_genre` が空でないときは `ai_comment` / `merged_comment` に追加せず、`format_transition_genre_tag()` で整形したタグを `merge_comma_tags(merged_group, trans_tag)` で `grouping` に追記（既存タグを残し、重複なし）
+   - ユニットテスト15件追加（`tests/test_edm_and_transition_grouping.py`・計255件）。プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

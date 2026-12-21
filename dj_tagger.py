@@ -27,6 +27,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from snstrend_match import (
+    SNSTREND_TAG,
+    ensure_snstrend_tag,
+    has_snstrend_tag,
+    load_trend_matcher,
+)
+
 try:
     from mutagen import File as MutagenFile
     from mutagen.id3 import ID3, TIT2, TPE1, TCON, TIT1, COMM, TDRC
@@ -49,6 +56,7 @@ ALLOWED_GENRES = [
 SUPPORTED_EXTS = {".mp3", ".m4a", ".aac", ".aiff", ".aif"}
 HASHTAGS_DB_PATH = Path(__file__).parent / "hashtags_db.csv"
 ARTIST_DICT_PATH = Path(__file__).parent / "artist_dict.csv"
+TREND_TRACKS_PATH = Path(__file__).parent / "pickle_trend_tracks.json"
 
 # --- 途中再開用の解析キャッシュ（2026-12-19〜） ---
 # 1バッチごとに解析結果を保存し、同じフォルダを再実行したときは Gemini を呼び直さず再利用する。
@@ -182,6 +190,8 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
      - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Latin Pop`、その他ラテン系 -> `World` など）。
      - `#Christmas` / `#Navidad` は上の1〜3個の枠の中で、他のサブジャンルタグ（Hip Hopの地域タグや `#Pop` など）と併用して構いません（例: `#Christmas, #Pop`）。
      - 英語・スペイン語以外（日本語など）のクリスマス曲は、今までどおり通常のジャンル・グループルール（`J-Pop` / `J Rap` など）に従ってください。
+   - **#SNSTrend について**:
+     - `#SNSTrend` はピクルが毎朝配信するDJ向けトレンド曲専用のタグです。AIの判断では付けず、`grouping` や `new_hashtags` に含めないでください（プログラムが配信リスト `pickle_trend_tracks.json` との照合で自動的に追記します）。
    - Salsaの場合は国タグとサブジャンルを入れてください:
      国タグ例: [CUB🇨🇺], [VEZ🇻🇪], [PER🇵🇪], [COL🇨🇴], [PR🇵🇷], [MEX🇲🇽], [BRZ🇧🇷], [PAN🇵🇦], [PR🇵🇷NY🗽], [DOM🇩🇴]
      サブジャンル例: Dura, Romantica
@@ -1191,12 +1201,14 @@ def main():
     db_rows = load_hashtags_db()
     artist_dict = load_artist_dict()
     artist_exact_map = {src.lower(): dst for src, dst in artist_dict}
+    trend_matcher = load_trend_matcher(TREND_TRACKS_PATH)
+    trend_label = f"{len(trend_matcher)}曲" if len(trend_matcher) else "なし（pickle_trend_tracks.json未読込）"
     ffmpeg_exe = None if args.no_audio else get_ffmpeg_exe()
     audio_enabled = bool(ffmpeg_exe)
     batch_size = args.batch_size
     audio_label = "ON (Latin Trapのみ30秒試聴で再確認)" if audio_enabled else "OFF (テキスト情報のみ)"
     riddim_label = "OFF (--no-riddim-search)" if args.no_riddim_search else "ON (Google検索で裏取り)"
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label} / Riddim検索: {riddim_label}")
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label} / Riddim検索: {riddim_label} / SNSTrend照合: {trend_label}")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
@@ -1490,6 +1502,30 @@ def main():
                 print(f"  [Riddim検索] [{entry_idx + 1}] {meta['artist']} - {meta['title']}: 検索で確認できず（Riddim は追記しません）")
             if pos + 1 < len(riddim_indices):
                 time.sleep(max(0.5, args.riddim_sleep))
+
+    # --- ピクル毎朝のDJトレンド配信で紹介された曲に #SNSTrend を自動付与 ---
+    # 既存の Grouping（ファイル元のタグ・AIが付けたタグ）を消さず、重複もしない。
+    snstrend_added = 0
+    snstrend_already = 0
+    if len(trend_matcher):
+        for idx, e in enumerate(entries):
+            meta = e["meta"]
+            hit = trend_matcher.match(
+                meta.get("title") or meta.get("clean_title") or "",
+                meta.get("artist") or "",
+                meta.get("filename") or e["fpath"].name,
+            )
+            if hit is None:
+                continue
+            already = has_snstrend_tag(e["merged_group"])
+            e["merged_group"] = normalize_latin_accents(ensure_snstrend_tag(e["merged_group"]))
+            if already:
+                snstrend_already += 1
+            else:
+                snstrend_added += 1
+                print(f"  [{SNSTREND_TAG}] [{idx + 1}] {meta['artist']} - {meta['title'] or meta['filename']}: ピクル配信曲（{hit.get('date', '-')}）と一致 → Group: {e['merged_group']}")
+    if snstrend_added or snstrend_already:
+        print(f"  → {SNSTREND_TAG}: 新たに追記 {snstrend_added}曲 / すでに付与済み {snstrend_already}曲")
 
     log_rows = []
     planned_writes = []

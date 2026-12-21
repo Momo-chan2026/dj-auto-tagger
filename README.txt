@@ -23,6 +23,18 @@
      フォルダのパスが違っていて「フォルダが見つかりません」と出たときも、画面は閉じずに待機に戻ります。
      （フォルダは1つずつ指定してください。2つ同時にドラッグすると上の表示になりやすいです）
 
+■ すでにミュージック（iTunes）に入っている曲に #SNSTrend を付ける（3_tag_itunes_snstrend.command）
+- Pickleの毎朝のDJトレンド配信で紹介された曲（pickle_trend_tracks.json）と、ミュージックのライブラリを照合して、Grouping（グループ欄）に #SNSTrend を追記するツールです。
+1. 「3_tag_itunes_snstrend.command」をダブルクリック（初回は右クリック →「開く」）
+   ※初めて使うときは macOS から「ターミナル」が「ミュージック」を操作してよいか聞かれます。「OK」を押してください
+     （出てこない・許可されていない場合は、システム設定 → プライバシーとセキュリティ → オートメーション で「ターミナル」の「ミュージック」をオンに）
+   ※「3_tag_itunes_snstrend.command」が見つからないときは、先に「2_run_tagger.command」を一度起動するか、ターミナルで `git pull` して最新版を取得してください
+2. ライブラリを読み込み、一致した曲の番号付きリスト（現在の Group と、一致した配信の日付・URL）が表示されます
+3. 全部反映 → `y` + Enter ／ 一部スキップ → スキップしたい番号（例: `3` や `3, 7`） ／ やめる → `n` または Enter
+   ※すでに #SNSTrend が付いている曲は自動でスキップします
+   ※既存のグループタグ（#Pop など）は消さず、末尾に「, #SNSTrend」を足すだけです
+   ※新しくダウンロードして「2_run_tagger.command」でタグ付け → ミュージックに入れる曲にも、配信リストと一致すれば自動で #SNSTrend が付きます
+
 ■ GitHubで自動更新する場合（初回だけ・ファイル置き換え不要になります）
 1. GitHubから「dj-auto-tagger」フォルダを取得する（初回だけ）
    「ターミナル」を開いて、下の5行を1行ずつコピペして Enter
@@ -46,7 +58,7 @@
    ※動作確認して問題なければ、OLDのフォルダは削除してもOKです
 
 ============================================================
-■ 現在の仕様書（2026-12-19 更新）
+■ 現在の仕様書（2026-12-21 更新）
 ============================================================
 
 1. 対象ファイル・モデル
@@ -100,6 +112,9 @@
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
      ・`#Navidad`: スペイン語のクリスマスソング（`Navidad` / `Villancico` などラテン・スペイン語圏のクリスマス曲）には必ず付与
        （クリスマスタグは上の1〜3個の枠内で、Hip Hopの地域タグや `#Pop` などと併用可。例: `#Christmas, #Pop`。英語・スペイン語以外のクリスマス曲は通常ルールどおり）
+     ・`#SNSTrend`（2026-12-21〜）: ピクルが毎朝配信するDJ向けトレンド曲専用。AIの判断では付けず、`pickle_trend_tracks.json`（配信曲リスト）との照合でプログラムが自動付与
+       （新規タグ付けの `dj_tagger.py` と、既存ライブラリ用の `itunes_snstrend_tagger.py` の両方。既存のグループタグは残し、#SNSTrend を重複させない）
+       （照合は `snstrend_match.py` に共通化。小文字・アクセント・feat./ft.・Remix/Edit/Radio Edit/Intro/Dirty/Clean の括弧・記号・スペースの表記ゆれを吸収した「曲名＋主アーティスト」で一致判定）
 
 5. コメント欄（雰囲気絵文字・Transition元ジャンル・Riddim）
    - 既存のコメントを残したまま、厳格に精査して明確に当てはまる場合のみ雰囲気絵文字（🌱 🍑 ✂️ ☀️ ⛅️）を追記（無理に全曲へ付けない）
@@ -107,7 +122,8 @@
    - `Dancehall` / `Reggae` の曲の Riddim 名は、AIの記憶では書かず、2段階目の Google 検索で確認できた場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（確認できなければ書かない、`Riddim` の二重表記は自動整形）。検索で確定した Riddim は、既存コメント内の Riddim 表記と入れ替え（二重記載は残さない）
 
 6. GitHub 自動アップデート
-   - `2_run_tagger.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得
+   - `2_run_tagger.command` / `3_tag_itunes_snstrend.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得（配信曲リスト `pickle_trend_tracks.json` もここで更新される）
+   - 新規タグ付けは `dj_tagger.py`、既存ライブラリは `3_tag_itunes_snstrend.command`（`itunes_snstrend_tagger.py`）が担当。照合ロジックは `snstrend_match.py` に共通化
    - `gemini_api_key.txt` / `tag_log.csv` / `.dj_tagger_cache.json` 等は `.gitignore` で除外し、GitHub へは送信しない
 
 7. 混雑(429/503)・タイムアウト対策と途中再開（2026-12-19〜）

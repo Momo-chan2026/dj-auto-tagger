@@ -389,7 +389,7 @@ class ItunesTaggerTests(unittest.TestCase):
 
     def test_python39_syntax(self):
         # Python 3.9 の文法でパースできること（match文など3.10以降の構文が無いこと）
-        for path in [ROOT / "dj_tagger.py", ROOT / "snstrend_match.py", ROOT / "itunes_snstrend_tagger.py"]:
+        for path in [ROOT / "dj_tagger.py", ROOT / "snstrend_match.py", ROOT / "itunes_snstrend_tagger.py", ROOT / "confirm_prompt.py"]:
             source = path.read_text(encoding="utf-8")
             ast.parse(source, filename=str(path), feature_version=(3, 9))
             tree = ast.parse(source, filename=str(path))

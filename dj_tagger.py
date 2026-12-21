@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import confirm_prompt
 from snstrend_match import (
     SNSTREND_TAG,
     ensure_snstrend_tag,
@@ -1286,7 +1287,11 @@ def main():
     parser.add_argument("--riddim-sleep", type=float, default=1.5, help="Riddim検索の曲間待機秒数 (既定: 1.5秒)")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
+    parser.add_argument("--confirm-timeout", type=int, default=confirm_prompt.DEFAULT_TIMEOUT_MINUTES, metavar="MINUTES", help="確認画面で入力がないまま自動終了するまでの分数 (既定: 30 / 0 でタイムアウトなし)")
     args = parser.parse_args()
+
+    if args.confirm_timeout < 0:
+        parser.error("--confirm-timeout は 0 以上の整数（分）で指定してください")
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -1679,27 +1684,27 @@ def main():
     print(f"\nテスト解析完了！ログを保存しました: {log_path}")
 
     if args.review and planned_writes:
+        timeout_note = confirm_prompt.timeout_note(args.confirm_timeout)
         print("\n=== テスト結果の確認 ===")
         print("・このまま全部反映する → y + Enter")
         print("・一部の曲をスキップして残りを反映する → スキップしたい番号を入力（例: 3 または 3, 7）")
-        print("・今回は反映せず終了する → n または Enter のみ")
-        try:
-            ans = input("入力してください: ").strip()
-        except EOFError:
-            ans = ""
+        print(f"・今回は反映せず終了する → n + Enter{timeout_note}")
+        ans = confirm_prompt.ask_confirmation("入力してください: ", timeout_minutes=args.confirm_timeout)
+
+        if ans is confirm_prompt.TIMED_OUT:
+            print(confirm_prompt.timeout_message(args.confirm_timeout))
+            return
+        if ans is confirm_prompt.END_OF_INPUT:
+            print("\n今回はファイルを書き換えずに終了しました（tag_log.csv は残っています）。")
+            return
 
         ans_lower = ans.lower()
-        skip_indices = set()
-        should_apply = False
         if ans_lower == "y":
-            should_apply = True
-        elif ans_lower in ("", "n"):
-            should_apply = False
+            should_apply, skip_indices = True, set()
+        elif ans_lower == "n":
+            should_apply, skip_indices = False, set()
         else:
-            nums = re.findall(r"\d+", ans)
-            if nums:
-                skip_indices = {int(n) for n in nums if 1 <= int(n) <= len(planned_writes)}
-                should_apply = True
+            should_apply, skip_indices = confirm_prompt.parse_confirmation(ans, len(planned_writes))
 
         if should_apply:
             applied_count = 0

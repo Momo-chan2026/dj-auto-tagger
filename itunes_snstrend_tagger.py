@@ -14,12 +14,12 @@ Python 3.9 互換。
 """
 
 import argparse
-import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+import confirm_prompt
 from snstrend_match import (
     SNSTREND_TAG,
     TREND_TRACKS_PATH,
@@ -285,24 +285,19 @@ def apply_candidates(
 
 
 def parse_confirmation(ans: str, count: int) -> Tuple[bool, Set[int]]:
-    """確認入力（y / スキップ番号 / n・空）を解釈する。"""
-    ans_lower = (ans or "").strip().lower()
-    if ans_lower == "y":
-        return True, set()
-    if ans_lower in ("", "n"):
-        return False, set()
-    nums = [int(x) for x in re.findall(r"\d+", ans_lower)]
-    skip = {n for n in nums if 1 <= n <= count}
-    if skip:
-        return True, skip
-    return False, set()
+    """確認入力（y / スキップ番号 / n・空）を解釈する（共通ヘルパーに委っ取る）。"""
+    return confirm_prompt.parse_confirmation(ans, count)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ミュージック(iTunes)内の既存曲に #SNSTrend を一括付与する")
     parser.add_argument("--tracks", default=str(TREND_TRACKS_PATH), help="ピクル配信曲リストのJSON（既定: pickle_trend_tracks.json）")
     parser.add_argument("--dry-run", action="store_true", help="候補の表示だけをして、ミュージックへの書き込みは行わない")
+    parser.add_argument("--confirm-timeout", type=int, default=confirm_prompt.DEFAULT_TIMEOUT_MINUTES, metavar="MINUTES", help="確認画面で入力がないまま自動終了するまでの分数 (既定: 30 / 0 でタイムアウトなし)")
     args = parser.parse_args()
+
+    if args.confirm_timeout < 0:
+        parser.error("--confirm-timeout は 0 以上の整数（分）で指定してください")
 
     matcher = load_trend_matcher(Path(args.tracks))
     if len(matcher) == 0:
@@ -345,14 +340,22 @@ def main() -> int:
         print("\nDRY-RUN のため、%s への書き込みは行わずに終了します。" % app_name)
         return 0
 
+    timeout_note = confirm_prompt.timeout_note(args.confirm_timeout)
     print("\n=== %s への反映確認 ===" % app_name)
     print("・このまま全部反映する → y + Enter")
     print("・一部の曲をスキップして残りを反映する → スキップしたい番号を入力（例: 3 または 3, 7）")
-    print("・今回は反映せず終了する → n または Enter のみ")
-    try:
-        ans = input("入力してください: ").strip()
-    except EOFError:
-        ans = ""
+    print("・今回は反映せず終了する → n + Enter%s" % timeout_note)
+    ans = confirm_prompt.ask_confirmation("入力してください: ", timeout_minutes=args.confirm_timeout)
+
+    if ans is confirm_prompt.TIMED_OUT:
+        print(confirm_prompt.timeout_message(
+            args.confirm_timeout,
+            "⏱️ {minutes}分間入力がなかったため、今回は %s を更新せずに終了しました。" % app_name,
+        ))
+        return 0
+    if ans is confirm_prompt.END_OF_INPUT:
+        print("今回は %s を更新せずに終了しました。" % app_name)
+        return 0
 
     should_apply, skip_indices = parse_confirmation(ans, len(candidates))
     if not should_apply:

@@ -208,6 +208,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - Salsaの場合は国タグとサブジャンルを入れてください:
      国タグ例: [CUB🇨🇺], [VEZ🇻🇪], [PER🇵🇪], [COL🇨🇴], [PR🇵🇷], [MEX🇲🇽], [BRZ🇧🇷], [PAN🇵🇦], [PR🇵🇷NY🗽], [DOM🇩🇴]
      サブジャンル例: Dura, Romantica
+     ※国タグの注意: Orquesta Salas はペルー [PER🇵🇪] ではなくコロンビア [COL🇨🇴] 出身です。
    - 分からなければ空文字 "" にしてください。
 5. comment:
    - iTunesの「コメント」欄用。複数ある場合は ", "（カンマ＋半角スペース）で繋いでください。
@@ -644,6 +645,76 @@ def strip_latinpop_tag(grouping: str) -> str:
             continue
         if s not in parts:
             parts.append(s)
+    return ", ".join(parts)
+
+
+# --- Salsa アーティストの国タグ補正（2026-12-22〜） ---
+# AIが国タグを誤判定しても、ここに登録したアーティストは必ず正しい国タグに上書きする。
+# キーは照合用に正規化して語単位で照合する（共演表記 "&" / "feat." などが付いても一致）。
+SALSA_ARTIST_COUNTRY_OVERRIDES = {
+    "orquesta salas": "[COL🇨🇴]",  # コロンビア・カルタヘナ出身（ペルー [PER🇵🇪] ではない）
+}
+
+# Salsaの国タグ（例: [PER🇵🇪], [COL🇨🇴], [PR🇵🇷NY🗽]）を判定する正規表現。
+# 「[」＋英大文字2〜3字＋国旗絵文字（地域指示記号）で始まる角カッコ表記を国タグとみなす。
+SALSA_COUNTRY_TAG_RE = re.compile(r"^\[[A-Z]{2,3}[\U0001F1E6-\U0001F1FF]")
+
+
+def normalize_salsa_artist_key(artist: str) -> str:
+    """アーティスト名を照合用に正規化（小文字・アクセント除去・記号を空白に）。"""
+    text = unicodedata.normalize("NFKD", artist or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.lower()
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def find_salsa_country_override(artist: str) -> str:
+    """アーティスト名に一致する国タグ補正を返す（登録外・空なら ""）。
+
+    "Orquesta Salas & Super Dengue" や "Orquesta Salas feat. ..." のように
+    共演・フィーチャリング表記が付いていても語の境界で一致する。
+    """
+    norm = normalize_salsa_artist_key(artist)
+    if not norm:
+        return ""
+    padded = " " + norm + " "
+    for key, tag in SALSA_ARTIST_COUNTRY_OVERRIDES.items():
+        k = normalize_salsa_artist_key(key)
+        if k and (" " + k + " ") in padded:
+            return tag
+    return ""
+
+
+def apply_salsa_country_override(grouping: str, artist: str) -> str:
+    """Salsaアーティストの国タグを SALSA_ARTIST_COUNTRY_OVERRIDES の内容に統一する。
+
+    - アーティストが登録外なら grouping をそのまま返す（実際のペルー人Salsaアーティスト等には影響しない）
+    - 既存の国タグ（[PER🇵🇪] など）はすべて取り除き、正しい国タグ1つに置き換える
+    - 正しい国タグがすでにある場合も重複させない
+    - サブジャンル（Dura, Romantica）や #タグ（#SNSTrend など）はそのまま残す
+    """
+    tag = find_salsa_country_override(artist)
+    if not tag:
+        return grouping or ""
+    parts = []
+    inserted = False
+    seen = set()
+    for raw in (grouping or "").split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        if SALSA_COUNTRY_TAG_RE.match(s):
+            if not inserted:
+                parts.append(tag)
+                inserted = True
+            continue
+        key = s.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        parts.append(s)
+    if not inserted:
+        parts.insert(0, tag)
     return ", ".join(parts)
 
 
@@ -1581,6 +1652,10 @@ def main():
             elif ai_latin_pop or has_latinpop_tag(merged_group):
                 # Latin Pop 廃止：genre は代替ジャンルへ振り替えたうえで、grouping に #LatinPop を必ず付ける
                 merged_group = ensure_latinpop_tag(merged_group)
+            # Salsa アーティストの国タグ補正（AIの誤判定・既存の誤タグ・キャッシュ済みの誤結果もここで直す）
+            # ※プロンプトの注意書きも更新済みなので prompt_rules_hash が変わり、旧キャッシュも無効になる
+            merged_group = apply_salsa_country_override(merged_group, meta["artist"])
+            merged_group = apply_salsa_country_override(merged_group, new_artist)
             ai_comment = (r.get("comment") or "").strip()
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:

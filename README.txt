@@ -272,6 +272,14 @@
    - 完了後に「ミュージックアプリのプレイリスト「⚠️ リンク切れチェック」にまとめました！中身を確認して、消してよい曲は全選択（Command + A）→ Option + Delete で削除できます。」と案内
    - `5_find_missing_tracks.command` を追加（最新版の自動取得・hashtags_db.csv の引き継ぎ・python3 確認・終了コード表示・Enterキーで閉じる）。ユニットテスト62件追加（計221件）
 
+7-9. Salsa アーティストの国タグ補正（Orquesta Salas → [COL🇨🇴]）（2026-12-22〜）
+   - ユーザー報告「Orquesta Salas はペルーじゃなくてコロンビア」を受け、Salsa の国タグ誤判定（`[PER🇵🇪]` → `[COL🇨🇴]`）を修正
+   - プロンプトの Salsa 国タグ説明に「Orquesta Salas はペルー [PER🇵🇪] ではなくコロンビア [COL🇨🇴] 出身です」の注意書きを追加
+   - プログラム側の安全策として `SALSA_ARTIST_COUNTRY_OVERRIDES`（正規化アーティスト名 → 国タグ）と `find_salsa_country_override()` / `apply_salsa_country_override()` を追加。Orquesta Salas を含む曲（`Orquesta Salas & Super Dengue` や `Orquesta Salas feat. ...` の共演表記も語単位で一致）は、AIの出力・元ファイルの既存タグ・キャッシュ済みの誤結果のいずれでも、誤った国タグを除去して `[COL🇨🇴]` 1つに統一（`Dura` / `Romantica` / `#SNSTrend` などのサブジャンル・タグや `#LatinPop` の処理はそのまま保持・重複なし）
+   - 登録外のアーティスト（実際のペルー人 Salsa アーティスト等）は従来どおり `[PER🇵🇪]` のまま
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+   - ユニットテスト10件追加（計231件）
+
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）
    - 空のまま Enter（空Enter）を押しても終了せず、「空Enterでは終了しません。反映する場合は y、終了する場合は n を入力してください:」と表示してもう一度入力を受け付ける

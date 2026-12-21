@@ -36,7 +36,7 @@ from snstrend_match import (
 
 try:
     from mutagen import File as MutagenFile
-    from mutagen.id3 import ID3, TIT2, TPE1, TCON, TIT1, COMM, TDRC
+    from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TCON, TIT1, COMM, TDRC
     from mutagen.mp4 import MP4
     from mutagen.aiff import AIFF
 except ImportError:
@@ -155,6 +155,12 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **海外のアーティスト**がカタカナ表記になっている場合のみ、正しい英語・アルファベット表記に直してください（例: ファルッコ -> Farruko、バッド・バニー -> Bad Bunny）。
    - 【アーティスト表記辞書】に一致・該当するアーティスト名がある場合は、必ず指定どおりの表記を使ってください:
 {artist_lines}
+   - 【アルバムアーティスト（album_artist_en）】入力の `album_artist` も artist_en と同じルールで英語化し、`album_artist_en` に書いてください:
+     - `album_artist` が空 → `album_artist_en` も空文字 `""`
+     - `album_artist` が `Various Artists` / `V.A.` などのコンピレーション表記 → そのまま同じ表記
+     - `album_artist` が artist_en と同じアーティスト → `artist_en` と同じ表記
+     - `album_artist` が別の海外アーティストのカタカナ表記 → artist_en と同じルールで英語表記
+     - `album_artist` が日本のアーティスト → 日本語のまま（J-Pop / J Rap の曲は album_artist も変えない）
 2. genre:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
@@ -217,6 +223,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
     "index": 0,
     "title": "曲名",
     "artist_en": "English Artist Name",
+    "album_artist_en": "",
     "genre": "許可リストから1つ",
     "transition_genre": "",
     "year": "2024",
@@ -313,6 +320,7 @@ def read_audio_meta(path: Path) -> dict:
     ext = path.suffix.lower()
     title = ""
     artist = ""
+    album_artist = ""
     genre = ""
     year = ""
     grouping = ""
@@ -329,6 +337,8 @@ def read_audio_meta(path: Path) -> dict:
                     title = str(audio.tags["TIT2"].text[0])
                 if "TPE1" in audio.tags:
                     artist = str(audio.tags["TPE1"].text[0])
+                if "TPE2" in audio.tags:
+                    album_artist = str(audio.tags["TPE2"].text[0])
                 if "TCON" in audio.tags:
                     genre = str(audio.tags["TCON"].text[0])
                 year = _existing_id3_year(audio.tags)
@@ -345,6 +355,7 @@ def read_audio_meta(path: Path) -> dict:
             if audio.tags:
                 title = (audio.tags.get("\xa9nam") or [""])[0]
                 artist = (audio.tags.get("\xa9ART") or [""])[0]
+                album_artist = (audio.tags.get("aART") or [""])[0]
                 genre = (audio.tags.get("\xa9gen") or [""])[0]
                 year = normalize_valid_year((audio.tags.get("\xa9day") or [""])[0])
                 grouping = (audio.tags.get("\xa9grp") or [""])[0]
@@ -358,6 +369,8 @@ def read_audio_meta(path: Path) -> dict:
                     title = str(audio.tags["TIT2"].text[0])
                 if "TPE1" in audio.tags:
                     artist = str(audio.tags["TPE1"].text[0])
+                if "TPE2" in audio.tags:
+                    album_artist = str(audio.tags["TPE2"].text[0])
                 if "TCON" in audio.tags:
                     genre = str(audio.tags["TCON"].text[0])
                 year = _existing_id3_year(audio.tags)
@@ -375,6 +388,7 @@ def read_audio_meta(path: Path) -> dict:
         "title": title.strip(),
         "clean_title": clean_title_for_lookup(title.strip(), path.name),
         "artist": artist.strip(),
+        "album_artist": album_artist.strip(),
         "genre": genre.strip(),
         "year": year.strip(),
         "grouping": grouping.strip(),
@@ -453,6 +467,97 @@ def normalize_latin_accents(text: str) -> str:
     ):
         res = res.replace(src, dst)
     return unicodedata.normalize("NFC", res)
+
+
+JAPANESE_ARTIST_GENRES = ("J-Pop", "J Rap")
+
+
+def contains_japanese(text: str) -> bool:
+    """ひらがな・カタカナ・漢字（半角カナ含む）が含まれるか。"""
+    if not text:
+        return False
+    for ch in text:
+        cp = ord(ch)
+        if 0x3041 <= cp <= 0x3096 or 0x309D <= cp <= 0x309F:  # ひらがな
+            return True
+        if 0x30A1 <= cp <= 0x30FA or 0x30FD <= cp <= 0x30FF:  # カタカナ
+            return True
+        if 0x3400 <= cp <= 0x4DBF or 0x4E00 <= cp <= 0x9FFF:  # 漢字
+            return True
+        if 0xFF66 <= cp <= 0xFF9D:  # 半角カタカナ
+            return True
+    return False
+
+
+def is_various_artists(name: str) -> bool:
+    """Various Artists / V.A. / オムニバス など、コンピレーション表記か。"""
+    compact = re.sub(r"[\s.・,]+", "", unicodedata.normalize("NFKC", name or "").strip().lower())
+    return compact in {
+        "va", "various", "variousartists", "variousartist",
+        "オムニバス", "コンピレーション",
+    }
+
+
+def _artist_name_key(name: str) -> str:
+    key = unicodedata.normalize("NFKC", name or "").strip().lower()
+    return re.sub(r"[\s・･.,\-_/&'\"()（）\[\]!！?？]+", "", key)
+
+
+def same_artist_name(album_artist: str, artist: str) -> bool:
+    """表記ゆれ（中黒・スペース・feat. の有無など）を吸収して同じアーティスト名か。"""
+    a = _artist_name_key(album_artist)
+    b = _artist_name_key(artist)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if min(len(a), len(b)) >= 3 and (a in b or b in a):
+        return True
+    return False
+
+
+def resolve_album_artist_en(album_artist: str, old_artist: str, new_artist: str,
+                            new_genre: str, ai_album_artist_en: str,
+                            artist_exact_map: dict) -> str:
+    """Album Artist（アルバムアーティスト）を英語化する値を返す。変更不要なら ""。
+
+    - 空・すでに英語・Various Artists / V.A. → 変更しない（""）
+    - 日本のアーティストの曲（J-Pop / J Rap、または英語化後もアーティスト名が日本語）→ 変更しない
+    - 非日本語楽曲で Album Artist に日本語が残っている場合だけ英語化する:
+      1. artist_dict.csv の完全一致
+      2. 元の Artist と同じアーティスト表記 → 変換済みの new_artist
+      3. Gemini が返した album_artist_en（別のカタカナアーティスト名など）
+      それでも決まらなければ触らない（違うアーティスト名を誤って入れるより安全）
+    """
+    aa = (album_artist or "").strip()
+    if not aa:
+        return ""
+    if is_various_artists(aa):
+        return ""
+    if not contains_japanese(aa):
+        return ""
+    if (new_genre or "").strip() in JAPANESE_ARTIST_GENRES:
+        return ""
+    new_artist = (new_artist or "").strip()
+    if not new_artist or contains_japanese(new_artist):
+        return ""
+
+    candidate = ""
+    key = aa.lower()
+    if key in artist_exact_map:
+        candidate = artist_exact_map[key]
+    if not candidate and same_artist_name(aa, old_artist):
+        candidate = new_artist
+    if not candidate:
+        ai = (ai_album_artist_en or "").strip()
+        if ai and not contains_japanese(ai) and not is_various_artists(ai):
+            candidate = ai
+    if not candidate:
+        return ""
+    candidate = normalize_latin_accents(candidate).strip()
+    if not candidate or contains_japanese(candidate) or candidate == aa:
+        return ""
+    return candidate
 
 
 def merge_comma_tags(existing: str, incoming: str) -> str:
@@ -661,7 +766,7 @@ def _normalize_id3_frames(tags):
             frame.text = [normalize_latin_accents(str(t)) if isinstance(t, str) else t for t in frame.text]
 
 
-def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, year: str, grouping: str, comment: str):
+def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, year: str, grouping: str, comment: str, album_artist_en: str = ""):
     ext = path.suffix.lower()
     if ext == ".mp3":
         try:
@@ -673,6 +778,8 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             tags["TIT2"] = TIT2(encoding=1, text=normalize_latin_accents(new_title))
         if artist_en:
             tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
+        if album_artist_en:
+            tags["TPE2"] = TPE2(encoding=1, text=normalize_latin_accents(album_artist_en))
         if genre:
             tags["TCON"] = TCON(encoding=1, text=genre)
         if year and not _existing_id3_year(tags):
@@ -701,6 +808,8 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             audio.tags["\xa9nam"] = [normalize_latin_accents(new_title)]
         if artist_en:
             audio.tags["\xa9ART"] = [normalize_latin_accents(artist_en)]
+        if album_artist_en:
+            audio.tags["aART"] = [normalize_latin_accents(album_artist_en)]
         if genre:
             audio.tags["\xa9gen"] = [genre]
         if year:
@@ -727,6 +836,8 @@ def write_audio_meta(path: Path, new_title: str, artist_en: str, genre: str, yea
             audio.tags["TIT2"] = TIT2(encoding=1, text=normalize_latin_accents(new_title))
         if artist_en:
             audio.tags["TPE1"] = TPE1(encoding=1, text=normalize_latin_accents(artist_en))
+        if album_artist_en:
+            audio.tags["TPE2"] = TPE2(encoding=1, text=normalize_latin_accents(album_artist_en))
         if genre:
             audio.tags["TCON"] = TCON(encoding=1, text=genre)
         if year and not _existing_id3_year(audio.tags):
@@ -1271,6 +1382,7 @@ def main():
                 "title": meta["title"],
                 "clean_title": meta["clean_title"],
                 "artist": meta["artist"],
+                "album_artist": meta.get("album_artist", ""),
                 "has_year": bool(meta["year"]),
             })
 
@@ -1351,6 +1463,14 @@ def main():
             new_genre = (r.get("genre") or "").strip()
             if new_genre not in ALLOWED_GENRES:
                 new_genre = meta["genre"] or "Main Stream"
+            new_album_artist = resolve_album_artist_en(
+                meta.get("album_artist", ""),
+                meta.get("artist", ""),
+                new_artist,
+                new_genre,
+                r.get("album_artist_en") or "",
+                artist_exact_map,
+            )
 
             ai_year = normalize_valid_year(r.get("year"))
             meta_year = normalize_valid_year(meta["year"])
@@ -1382,6 +1502,8 @@ def main():
             if new_title:
                 print(f"    Title  : {meta['title']} -> {new_title}")
             print(f"    Artist : {meta['artist']} -> {new_artist}")
+            if new_album_artist:
+                print(f"    Album Artist : {meta.get('album_artist', '')} -> {new_album_artist}")
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
             print(f"    Group  : {merged_group}")
             print(f"    Comment: {merged_comment}")
@@ -1391,6 +1513,7 @@ def main():
                 "meta": meta,
                 "new_title": new_title,
                 "new_artist": new_artist,
+                "new_album_artist": new_album_artist,
                 "new_genre": new_genre,
                 "final_year": final_year,
                 "year_to_write": final_year if not meta_year else "",
@@ -1446,6 +1569,7 @@ def main():
                     "title": meta["title"],
                     "clean_title": meta["clean_title"],
                     "artist": meta["artist"],
+                    "album_artist": meta.get("album_artist", ""),
                     "has_year": bool(meta["year"]),
                 })
                 b64 = extract_audio_clip_b64(e["fpath"], ffmpeg_exe, meta.get("duration_sec", 0.0))
@@ -1533,12 +1657,13 @@ def main():
         fpath = e["fpath"]
         meta = e["meta"]
         if args.review:
-            planned_writes.append((fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"]))
+            planned_writes.append((fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"], e["new_album_artist"]))
         elif not args.dry_run:
-            write_audio_meta(fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"])
+            write_audio_meta(fpath, e["new_title"], e["new_artist"], e["new_genre"], e["year_to_write"], e["merged_group"], e["merged_comment"], e["new_album_artist"])
             _refresh_cache_signature(fpath)
         log_rows.append([
-            fpath.name, meta["title"], e["new_title"] or meta["title"], meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"]
+            fpath.name, meta["title"], e["new_title"] or meta["title"], meta["artist"], e["new_artist"], e["new_genre"], e["final_year"], e["merged_group"], e["merged_comment"],
+            meta.get("album_artist", ""), e["new_album_artist"] or meta.get("album_artist", ""),
         ])
 
     if not args.dry_run and not args.review:
@@ -1548,7 +1673,7 @@ def main():
     log_path = target_dir / "tag_log.csv"
     with log_path.open("w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["Filename", "OldTitle", "NewTitle", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment"])
+        writer.writerow(["Filename", "OldTitle", "NewTitle", "OldArtist", "NewArtist", "Genre", "Year", "Grouping", "Comment", "OldAlbumArtist", "NewAlbumArtist"])
         writer.writerows(log_rows)
 
     print(f"\nテスト解析完了！ログを保存しました: {log_path}")
@@ -1578,11 +1703,11 @@ def main():
 
         if should_apply:
             applied_count = 0
-            for idx, (fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment) in enumerate(planned_writes, start=1):
+            for idx, (fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment, new_album_artist) in enumerate(planned_writes, start=1):
                 if idx in skip_indices:
                     print(f"  [スキップ] [{idx}] {fpath.name}")
                     continue
-                write_audio_meta(fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment)
+                write_audio_meta(fpath, new_title, new_artist, new_genre, year_to_write, merged_group, merged_comment, new_album_artist)
                 _refresh_cache_signature(fpath)
                 applied_count += 1
             print(f"\n✅ {applied_count}曲の本番反映が完了しました！（スキップ: {len(skip_indices)}曲）そのまま iTunes に入れられます。")

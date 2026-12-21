@@ -105,16 +105,19 @@
 
 3. ジャンル振り分けルール
    - `Holiday` ジャンルは廃止（使用しない）
-   - クリスマスソングも `Holiday` は使わず、曲調どおりの通常ジャンル（`Main Stream` / `R & B` / `Salsa` / `Bachata` / `Reggaeton` / `World` など。`Latin Pop` は廃止）を選び、グループ欄にクリスマスタグを付与（下の4参照）
+   - クリスマスソングも `Holiday` は使わず、曲調どおりの通常ジャンル（`Main Stream` / `R & B` / `Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Reggaeton` など。`Latin Pop` は廃止。スペイン語のクリスマス曲も `World` には入れない）を選び、グループ欄にクリスマスタグを付与（下の4参照）
    - `Latin Pop` ジャンルは廃止（2026-12-21〜・使用しない）
-     ・これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップス等）は、曲調に合わせて他の許可ジャンルへ振り分け（例: ダンス・ポップ調 → `Main Stream` / `Dance`、R&B寄り → `R & B`、レゲエトン／デンボウ調 → `Reggaeton`、ラテン・アフロ → `Latin Afro`、ラテン・ハウス → `Latin House`、バチャータ → `Bachata`、サルサ → `Salsa`、その他のラテン歌モノ・伝統系 → `World`）
+     ・これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップス等）は、曲調に合わせて既存のラテンジャンル／許可ジャンルへ振り分け（例: ダンス・ポップ調 → `Main Stream` / `Dance`、R&B寄り → `R & B`、レゲエトン／デンボウ調 → `Reggaeton` / `Dembow`、ラテン・トラップ → `Latin Trap`、ラテン・アフロ → `Latin Afro`、ラテン・ハウス → `Latin House`、グアラチャ → `Guaracha`、ムーンバートン → `Moombahton`、チャチャ → `Chacha`、バチャータ → `Bachata`、サルサ → `Salsa`、メレンゲ → `Merengue`、クンビア → `Cumbia`、スペイン語ラップ → `Spanish Rap`、スペイン語レゲエ → `Spanish Reggae`、その他のラテン歌モノ・伝統系 → `Main Stream` / `Dance` / `R & B` など。**`World` には絶対に入れない**）
      ・そのうえで、グループ欄に `#LatinPop` を必ず付与する
-     ・AIが誤って `genre` に `Latin Pop` を返した場合も、プログラム側で `World` に振り替えてグループ欄に `#LatinPop` を自動追記する（元ファイルの genre が `Latin Pop` だった場合も同様）
+     ・AIが誤って `genre` に `Latin Pop` を返した場合も、プログラム側で `Main Stream` に振り替えてグループ欄に `#LatinPop` を自動追記する（元ファイルの genre が `Latin Pop` だった場合も同様）
    - Salsa / Bachata / Merengue / Cumbia 優先ルール（2026-12-21〜・絶対）
      ・ラテン界のポップス的知名度があるアーティスト（Marc Anthony / Gilberto Santa Rosa / Victor Manuelle / Romeo Santos / Aventura / Juan Luis Guerra / Elvis Crespo 等）の楽曲でも、曲調・リズムが Salsa（クラベ・ピアノのモントゥーノ・コンガ／ティンバレス／ホーンセクションのサルサリズム。例: Marc Anthony「Palabras Del Alma」）／ Bachata（レキントギター＋ボンゴ／グイラ）／ Merengue ／ Cumbia なら、絶対に `#LatinPop` や `World` / `Main Stream` に逃げず、必ず `genre` を `Salsa` / `Bachata` / `Merengue` / `Cumbia` にする
      ・`#LatinPop` は純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、Salsa / Bachata / Merengue / Cumbia の曲には付けない
      ・AIが上記ジャンルに `#LatinPop` を付けてしまった場合や、既存のグループ欄に `#LatinPop` が残っている場合も、プログラム側（`strip_latinpop_tag()`）で自動的に除去する
      ・Salsa の国タグ（`[PR🇵🇷]` 等）＋サブジャンル（`Dura` / `Romantica`）の付与ルールは従来どおり
+   - World ジャンルのルール（2026-12-21〜）
+     ・ラテン・スペイン語の曲は基本的に `World` には絶対に入れない。必ず既存のラテンジャンル（`Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Reggaeton` / `Dembow` / `Latin Trap` / `Spanish Rap` / `Spanish Reggae` / `Latin House` / `Latin Afro` / `Guaracha` / `Moombahton` 等）か、ポップ／ダンス調なら `Main Stream` / `Dance` / `R & B` のいずれかに分類する
+     ・`World` は、スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop` / `French` / `Afrobeats` / `Funki` / `Reggae` / `Dancehall` / `Soca` 等）に明確な受け皿がない場合のみ使用する
    - 洋楽ポップス・Top40系: 「Pop」は使わず「Main Stream」に統一（ただし Hip Hop / R&B ベースのクロスオーバー曲は土台のジャンルを選び、ポップ要素があればグループ欄に `#Pop` を付与）
    - タイトル／ファイル名に `(House Edit)` や `Transition` 等のジャンル・用途表記がある場合はそのジャンルを優先
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
@@ -132,7 +135,7 @@
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
-     ・`#LatinPop`（2026-12-21〜）: ラテンポップス・スペイン語圏のポップス／歌モノには必ず付与（`genre` には `Latin Pop` を使わず、`Main Stream` / `World` / `Reggaeton` 等へ振り分けたうえで付ける）。ただし Salsa / Bachata / Merengue / Cumbia の曲には絶対に付けない（付いていたらプログラム側で除去）
+     ・`#LatinPop`（2026-12-21〜）: ラテンポップス・スペイン語圏のポップス／歌モノには必ず付与（`genre` には `Latin Pop` を使わず、`Main Stream` / `Dance` / `R & B` / `Reggaeton` 等の既存ラテンジャンルへ振り分けたうえで付ける。`World` には入れない）。ただし Salsa / Bachata / Merengue / Cumbia の曲には絶対に付けない（付いていたらプログラム側で除去）
      ・`#Navidad`: スペイン語のクリスマスソング（`Navidad` / `Villancico` などラテン・スペイン語圏のクリスマス曲）には必ず付与（`Latin Pop` は廃止したので使わない）
        （クリスマスタグは上の1〜3個の枠内で、Hip Hopの地域タグや `#Pop` などと併用可。例: `#Christmas, #Pop`。英語・スペイン語以外のクリスマス曲は通常ルールどおり）
      ・`#SNSTrend`（2026-12-21〜）: ピクルが毎朝配信するDJ向けトレンド曲専用。AIの判断では付けず、`pickle_trend_tracks.json`（配信曲リスト）との照合でプログラムが自動付与
@@ -180,8 +183,8 @@
 
 7-4. Latin Pop ジャンル廃止 → #LatinPop タグ化（2026-12-21〜）
    - `ALLOWED_GENRES` から `Latin Pop` を削除し、`genre` には使わないようにした
-   - これまで `Latin Pop` に分類していた曲は、曲調に合わせて他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` / `World` 等）へ振り分け、グループ欄に `#LatinPop` を必ず付与するよう AI へのプロンプト（genre と grouping のルール、クリスマス曲の例）を更新
-   - AIが誤って `genre` に `Latin Pop` を返したときの安全策として、`resolve_genre()` で `World` に振り替え、`ensure_latinpop_tag()` でグループ欄に `#LatinPop` を自動追記（`#latinpop` 等の表記ゆれは `#LatinPop` に統一・重複追記なし。元ファイルの genre が `Latin Pop` だった場合も同じ）
+   - これまで `Latin Pop` に分類していた曲は、曲調に合わせて他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` 等）へ振り分け、グループ欄に `#LatinPop` を必ず付与するよう AI へのプロンプト（genre と grouping のルール、クリスマス曲の例）を更新（当初は `World` も含んでいたが、7-6 で `World` は対象外に変更）
+   - AIが誤って `genre` に `Latin Pop` を返したときの安全策として、`resolve_genre()` で `Main Stream` に振り替え（7-6 で `World` から変更）、`ensure_latinpop_tag()` でグループ欄に `#LatinPop` を自動追記（`#latinpop` 等の表記ゆれは `#LatinPop` に統一・重複追記なし。元ファイルの genre が `Latin Pop` だった場合も同じ）
    - `hashtags_db.csv` に `#LatinPop` を追加し、`#Navidad` / `#SNSTrend` の例ジャンルから `Latin Pop` を除去
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
@@ -191,6 +194,14 @@
    - `#LatinPop` は純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、Salsa / Bachata / Merengue / Cumbia には付けないよう明記（Salsa の国タグ＋サブジャンルのルールは従来どおり）
    - プログラム側の安全策として `is_latin_pop_excluded_genre()` / `strip_latinpop_tag()` を追加：`genre` が Salsa / Bachata / Merengue / Cumbia の場合は、AIが付けた `#LatinPop` や既存グループ欄に残っていた `#LatinPop` を自動的に除去（実音再確認でジャンルが変わった場合も同様）
    - `hashtags_db.csv` の `#LatinPop` 説明に「Salsa / Bachata / Merengue / Cumbia には付けない」を追記
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-6. World ジャンル条件の厳格化（2026-12-21〜）
+   - ユーザー要望「ラテンの曲は World には基本的に入れないで。必ずどれか既存のラテンジャンルに入れて。スペイン語・英語・日本語以外の決まったジャンルがない曲は World を使うことも可能にして」に基づきルールを変更
+   - プロンプトの `2. genre` に「World ジャンルのルール」を追加：ラテン・スペイン語の曲は基本的に `World` には絶対に入れず、必ず既存のラテンジャンル（`Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Reggaeton` / `Dembow` / `Latin Trap` / `Spanish Rap` / `Spanish Reggae` / `Latin House` / `Latin Afro` / `Guaracha` / `Moombahton` 等）またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B` に分類。`World` はスペイン語・英語・日本語以外の言語・地域の楽曲で、他の許可ジャンル（`K-Pop` / `French` / `Afrobeats` / `Funki` / `Reggae` / `Dancehall` / `Soca` 等）に明確な受け皿がない場合のみ使用
+   - Latin Pop 廃止ルール・`#LatinPop` 必須ルール・クリスマス曲の例から `World` を除去（`Latin Pop` のポップス、スペイン語のクリスマス曲も `World` を使わない）
+   - `LATIN_POP_FALLBACK_GENRE` を `World` → `Main Stream` に変更（AIが誤って `Latin Pop` を返した場合や元ファイルの genre が `Latin Pop` だった場合の振り替え先）
+   - `hashtags_db.csv` の `#LatinPop` / `#Navidad` の例ジャンルから `World` を除去
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）

@@ -166,8 +166,9 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
    - 洋楽ポップス・Top40系の純粋なポップ楽曲は「Pop」ではなく「Main Stream」にしてください。ただし、Hip Hop や R & B ベースのクロスオーバー曲（例: Arizona Zervas「ROXANNE」など）は無理に「Main Stream」にせず、土台のジャンル（「Hip Hop」や「R & B」）を選び、ポップ要素があれば grouping に `#Pop` を付けてください。
-   - **`Latin Pop` は廃止（使用禁止）**: `Latin Pop` は許可リストから廃止したので、`genre` には絶対に使わないでください。これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップスなど）は、曲調に合わせて次の許可ジャンルへ振り分けてください（例: ダンス・ポップ調 -> `Main Stream` または `Dance`、R&B寄り -> `R & B`、レゲエトン／デンボウ調 -> `Reggaeton`、ラテン・アフロ -> `Latin Afro`、ラテン・ハウス -> `Latin House`、バチャータ -> `Bachata`、サルサ -> `Salsa`、その他のラテン歌モノ・伝統系 -> `World`）。そして、ラテンポップス／スペイン語ポップスに該当する曲の `grouping` には **必ず `#LatinPop`** を含めてください。
+   - **`Latin Pop` は廃止（使用禁止）**: `Latin Pop` は許可リストから廃止したので、`genre` には絶対に使わないでください。これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップスなど）は、曲調に合わせて既存のラテンジャンル／許可ジャンルへ振り分けてください（例: ダンス・ポップ調 -> `Main Stream` または `Dance`、R&B寄り -> `R & B`、レゲエトン／デンボウ調 -> `Reggaeton` / `Dembow`、ラテン・トラップ -> `Latin Trap`、ラテン・アフロ -> `Latin Afro`、ラテン・ハウス -> `Latin House`、グアラチャ -> `Guaracha`、ムーンバートン -> `Moombahton`、チャチャ -> `Chacha`、バチャータ -> `Bachata`、サルサ -> `Salsa`、メレンゲ -> `Merengue`、クンビア -> `Cumbia`、スペイン語ラップ -> `Spanish Rap`、スペイン語レゲエ -> `Spanish Reggae`、その他のラテン歌モノ・伝統系 -> `Main Stream` / `Dance` / `R & B` など）。**ラテン・スペイン語の曲は絶対に `World` に入れないでください**。そして、ラテンポップス／スペイン語ポップスに該当する曲の `grouping` には **必ず `#LatinPop`** を含めてください。
    - **Salsa / Bachata / Merengue / Cumbia 優先ルール（絶対）**: ラテン界のポップス的知名度があるアーティスト（例: Marc Anthony, Gilberto Santa Rosa, Victor Manuelle, Romeo Santos, Aventura, Juan Luis Guerra, Elvis Crespo 等）の楽曲であっても、曲調・リズムが **Salsa**（クラベ、ピアノのモントゥーノ、コンガ／ティンバレス、ホーンセクションのサルサリズム。例: Marc Anthony「Palabras Del Alma」等）、**Bachata**（レキントギター＋ボンゴ／グイラ）、**Merengue**、**Cumbia** である場合は、絶対に `#LatinPop` や `World` / `Main Stream` に逃げず、必ず `genre` に **`Salsa` / `Bachata` / `Merengue` / `Cumbia`** を選んでください。`#LatinPop` はあくまで純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、**Salsa や Bachata（Merengue / Cumbia も）の楽曲には `#LatinPop` を付けないでください**。
+   - **World ジャンルのルール**: ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**。必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください。`World` は、**スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ**使用してください。
    - **Transition ジャンルの特別ルール**:
      - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
    - **日本のアーティストの特別ルール**:
@@ -194,12 +195,12 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **Hip Hop ジャンルの必須ルール**:
      - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
    - **`#LatinPop` の必須ルール**:
-     - `genre` の `Latin Pop` は廃止したので、ラテンポップス／スペイン語圏のポップス・歌モノ（以前 `Latin Pop` に分類していた曲）は、`genre` を他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` / `World` など）に振り分けたうえで、`grouping` に **必ず `#LatinPop`** を含めてください。
+     - `genre` の `Latin Pop` は廃止したので、ラテンポップス／スペイン語圏のポップス・歌モノ（以前 `Latin Pop` に分類していた曲）は、`genre` を既存のラテンジャンル／許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Dembow` / `Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Latin Trap` / `Spanish Rap` / `Spanish Reggae` / `Latin Afro` / `Latin House` / `Guaracha` / `Moombahton` など。**`World` は不可**）に振り分けたうえで、`grouping` に **必ず `#LatinPop`** を含めてください。
      - ただし **Salsa / Bachata / Merengue / Cumbia の楽曲には `#LatinPop` を絶対に付けないでください**。知名度の高いラテン系アーティストでも、曲調が Salsa / Bachata / Merengue / Cumbia なら `genre` を `Salsa` / `Bachata` / `Merengue` / `Cumbia` にし（例: Marc Anthony「Palabras Del Alma」-> `genre: Salsa`、`grouping` は `[PR🇵🇷]` 等の国タグ＋ `Dura` / `Romantica` などのサブジャンル）、`grouping` に `#LatinPop` を入れないでください。
    - **クリスマスソングの必須ルール**:
      - 英語のクリスマスソング（英語で歌われるクリスマス・ホリデー曲）の場合は、**必ず** `#Christmas` を `grouping` に含めてください。
      - スペイン語のクリスマスソング（`Navidad` / `Villancico` など、ラテン・スペイン語圏のクリスマス曲）の場合は、**必ず** `#Navidad` を `grouping` に含めてください。
-     - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Main Stream` や `World`（＋ grouping に `#LatinPop`）、その他ラテン系 -> `World` など）。
+     - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、メレンゲ -> `Merengue`、クンビア -> `Cumbia`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Main Stream` または `Dance`（＋ grouping に `#LatinPop`）、その他ラテン系 -> 既存のラテンジャンル（`Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Reggaeton` / `Main Stream` など）から選択。**スペイン語のクリスマス曲も `World` には入れないでください**）。
      - `#Christmas` / `#Navidad` は上の1〜3個の枠の中で、他のサブジャンルタグ（Hip Hopの地域タグや `#Pop` など）と併用して構いません（例: `#Christmas, #Pop`）。
      - 英語・スペイン語以外（日本語など）のクリスマス曲は、今までどおり通常のジャンル・グループルール（`J-Pop` / `J Rap` など）に従ってください。
    - **#SNSTrend について**:
@@ -582,7 +583,8 @@ def merge_comma_tags(existing: str, incoming: str) -> str:
 
 LATIN_POP_TAG = "#LatinPop"
 # AIが誤って廃止ジャンル「Latin Pop」を返したときに振り替える許可ジャンル
-LATIN_POP_FALLBACK_GENRE = "World"
+# （ラテン・スペイン語の曲は World に入れない方針のため Main Stream に振り替える）
+LATIN_POP_FALLBACK_GENRE = "Main Stream"
 # 曲調が Salsa / Bachata / Merengue / Cumbia の曲には #LatinPop を付けない
 LATIN_POP_EXCLUDED_GENRES = ("Salsa", "Bachata", "Merengue", "Cumbia")
 

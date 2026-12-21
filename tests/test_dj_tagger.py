@@ -633,7 +633,9 @@ class LatinPopAbolitionTests(unittest.TestCase):
         by_tag = {r["hashtag"]: r for r in rows}
         self.assertIn("#LatinPop", by_tag)
         self.assertIn("Main Stream", by_tag["#LatinPop"]["example_genres"])
-        self.assertIn("World", by_tag["#LatinPop"]["example_genres"])
+        # World はラテン曲の例ジャンルから外れている（2026-12-21 厳格化）
+        self.assertNotIn("World", by_tag["#LatinPop"]["example_genres"])
+        self.assertNotIn("World", by_tag["#Navidad"]["example_genres"])
         # 廃止したジャンル名が example_genres に残っていないこと
         for r in rows:
             self.assertNotIn("Latin Pop", r["example_genres"], r["hashtag"])
@@ -648,7 +650,9 @@ class LatinPopAbolitionTests(unittest.TestCase):
         self.assertIn("絶対に使わない", prompt)
         self.assertIn("`#LatinPop`", prompt)
         self.assertIn("#LatinPop:", prompt)  # DBの説明もプロンプトに入る
-        self.assertIn("ラテンポップス -> `Main Stream` や `World`", prompt)
+        self.assertIn("ラテンポップス -> `Main Stream` または `Dance`", prompt)
+        self.assertNotIn("ラテンポップス -> `Main Stream` や `World`", prompt)
+        self.assertNotIn("その他ラテン系 -> `World`", prompt)
         # 許可ジャンル一覧に Latin Pop が入らない
         genre_line = [ln for ln in prompt.splitlines() if ln.strip().startswith("Main Stream, Cumbia")][0]
         self.assertNotIn("Latin Pop", genre_line)
@@ -657,19 +661,20 @@ class LatinPopAbolitionTests(unittest.TestCase):
         genre, is_latin_pop = dj.resolve_genre("Latin Pop", "")
         self.assertTrue(is_latin_pop)
         self.assertEqual(genre, dj.LATIN_POP_FALLBACK_GENRE)
+        self.assertEqual(genre, "Main Stream")
         self.assertIn(genre, dj.ALLOWED_GENRES)
         # 大文字小文字・空白・記号のゆれ
         for variant in ("latin pop", "LatinPop", "LATIN POP", " Latin  Pop "):
             g, lp = dj.resolve_genre(variant, "")
             self.assertTrue(lp, variant)
-            self.assertEqual(g, "World")
+            self.assertEqual(g, "Main Stream")
         # 許可ジャンルはそのまま
         self.assertEqual(dj.resolve_genre("Reggaeton", ""), ("Reggaeton", False))
         self.assertEqual(dj.resolve_genre("Main Stream", ""), ("Main Stream", False))
         # 許可リストにないAI値は、元ファイルの許可ジャンルにフォールバック（従来どおり）
         self.assertEqual(dj.resolve_genre("Pop", "House"), ("House", False))
         # 元ファイルの genre が Latin Pop だった場合も振り替える
-        self.assertEqual(dj.resolve_genre("", "Latin Pop"), ("World", True))
+        self.assertEqual(dj.resolve_genre("", "Latin Pop"), ("Main Stream", True))
         # どれも該当なしは Main Stream
         self.assertEqual(dj.resolve_genre("Holiday", "Holiday"), ("Main Stream", False))
 
@@ -732,16 +737,127 @@ class LatinPopAbolitionTests(unittest.TestCase):
                 dj.main()
 
             by_name = {name: (genre, group) for name, genre, group in written}
-            self.assertEqual(by_name["track1.mp3"][0], "World")
+            self.assertEqual(by_name["track1.mp3"][0], "Main Stream")
             self.assertEqual(by_name["track1.mp3"][1], "#Pop, #LatinPop")
-            self.assertEqual(by_name["track2.mp3"][0], "World")
+            self.assertEqual(by_name["track2.mp3"][0], "Main Stream")
             self.assertEqual(by_name["track2.mp3"][1], "#Navidad, #LatinPop")
             for _, genre, _ in written:
                 self.assertIn(genre, dj.ALLOWED_GENRES)
                 self.assertNotEqual(genre, "Latin Pop")
 
 # ---------------------------------------------------------------------------
-# 6. Salsa / Bachata / Merengue / Cumbia 優先ルール（#LatinPop 誤判定対策）
+# 6. World ジャンル条件の厳格化（ラテン・スペイン語の曲は World に入れない）
+# ---------------------------------------------------------------------------
+
+class WorldGenreStrictnessTests(unittest.TestCase):
+    def test_prompt_forbids_world_for_latin_and_limits_world_usage(self):
+        db_rows = dj.load_hashtags_db()
+        prompt = dj.build_system_prompt(db_rows, [])
+        self.assertIn("World ジャンルのルール", prompt)
+        self.assertIn("ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**", prompt)
+        self.assertIn("必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください", prompt)
+        self.assertIn("スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ", prompt)
+        # Latin Pop 廃止ルール・#LatinPop 必須ルール・クリスマス例から World が振り分け先として消えていること
+        self.assertIn("**ラテン・スペイン語の曲は絶対に `World` に入れないでください**", prompt)
+        self.assertIn("**`World` は不可**", prompt)
+        self.assertIn("**スペイン語のクリスマス曲も `World` には入れないでください**", prompt)
+        self.assertNotIn("その他のラテン歌モノ・伝統系 -> `World`", prompt)
+        self.assertNotIn("ラテンポップス -> `Main Stream` や `World`", prompt)
+        self.assertNotIn("その他ラテン系 -> `World`", prompt)
+        # 既存のラテンジャンルが振り分け先として挙がっていること
+        for g in ("Reggaeton", "Dembow", "Salsa", "Bachata", "Merengue", "Cumbia", "Chacha",
+                  "Latin Trap", "Spanish Rap", "Spanish Reggae", "Latin House", "Latin Afro",
+                  "Guaracha", "Moombahton"):
+            self.assertIn(g, prompt)
+
+    def test_hashtags_db_latinpop_and_navidad_examples_exclude_world(self):
+        rows = dj.load_hashtags_db()
+        by_tag = {r["hashtag"]: r for r in rows}
+        for tag in ("#LatinPop", "#Navidad"):
+            examples = by_tag[tag]["example_genres"]
+            self.assertNotIn("World", examples, tag)
+            self.assertIn("Main Stream", examples, tag)
+        # 説明文にも World を使わない方針が織り込まれている
+        self.assertIn("World には入れず", by_tag["#LatinPop"]["description"])
+        self.assertIn("World には入れない", by_tag["#Navidad"]["description"])
+
+    def test_latin_pop_fallback_is_main_stream_not_world(self):
+        self.assertEqual(dj.LATIN_POP_FALLBACK_GENRE, "Main Stream")
+        self.assertIn(dj.LATIN_POP_FALLBACK_GENRE, dj.ALLOWED_GENRES)
+        genre, is_latin_pop = dj.resolve_genre("Latin Pop", "")
+        self.assertTrue(is_latin_pop)
+        self.assertEqual(genre, "Main Stream")
+        self.assertNotEqual(genre, "World")
+        # 表記ゆれもすべて Main Stream
+        for variant in ("latin pop", "LatinPop", "LATIN POP", " Latin  Pop "):
+            g, lp = dj.resolve_genre(variant, "")
+            self.assertTrue(lp, variant)
+            self.assertEqual(g, "Main Stream", variant)
+        # 元ファイルの genre が Latin Pop だった場合も Main Stream
+        self.assertEqual(dj.resolve_genre("", "Latin Pop"), ("Main Stream", True))
+        # World は許可リストには残っている（スペイン語・英語・日本語以外の受け皿）
+        self.assertIn("World", dj.ALLOWED_GENRES)
+        self.assertEqual(dj.resolve_genre("World", ""), ("World", False))
+
+    def test_main_latin_pop_fallback_produces_main_stream(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "latin"
+            folder.mkdir()
+            (folder / "latinpop_ai.mp3").write_bytes(b"audio1")
+            (folder / "latinpop_meta.mp3").write_bytes(b"audio2")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            written = []
+
+            def fake_meta(path):
+                meta = fake_read_audio_meta(path)
+                if path.name == "latinpop_meta.mp3":
+                    meta["genre"] = "Latin Pop"
+                return meta
+
+            def fake_call_gemini(api_key, model, system_prompt, items, audio_clips=None, scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    r = main_fake_result([it])[0]
+                    if it["filename"] == "latinpop_ai.mp3":
+                        r["genre"] = "Latin Pop"
+                        r["grouping"] = "#Pop"
+                    else:
+                        r["genre"] = ""
+                        r["grouping"] = "#DancePop"
+                    res.append(r)
+                return res
+
+            def fake_write(fpath, new_title, new_artist, new_genre, year, grouping, comment, album_artist=""):
+                written.append((fpath.name, new_genre, grouping))
+
+            out = io.StringIO()
+            argv = [
+                "dj_tagger.py", str(folder), "--review", "--no-audio", "--no-riddim-search",
+                "--sleep", "0", "--no-cache",
+            ]
+            with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "TESTKEY"}), \
+                    mock.patch.object(dj, "CACHE_PATH", cache_path), \
+                    mock.patch.object(dj, "read_audio_meta", side_effect=fake_meta), \
+                    mock.patch.object(dj, "call_gemini", side_effect=fake_call_gemini), \
+                    mock.patch.object(dj, "write_audio_meta", side_effect=fake_write), \
+                    mock.patch.object(sys, "argv", argv), \
+                    mock.patch("builtins.input", return_value="y"), \
+                    contextlib.redirect_stdout(out):
+                dj.main()
+
+            by_name = {name: (genre, group) for name, genre, group in written}
+            self.assertEqual(by_name["latinpop_ai.mp3"][0], "Main Stream")
+            self.assertEqual(by_name["latinpop_ai.mp3"][1], "#Pop, #LatinPop")
+            self.assertEqual(by_name["latinpop_meta.mp3"][0], "Main Stream")
+            self.assertEqual(by_name["latinpop_meta.mp3"][1], "#DancePop, #LatinPop")
+            for _, genre, _ in written:
+                self.assertNotEqual(genre, "World")
+                self.assertNotEqual(genre, "Latin Pop")
+                self.assertIn(genre, dj.ALLOWED_GENRES)
+
+
+# ---------------------------------------------------------------------------
+# 7. Salsa / Bachata / Merengue / Cumbia 優先ルール（#LatinPop 誤判定対策）
 # ---------------------------------------------------------------------------
 
 class SalsaPriorityTests(unittest.TestCase):

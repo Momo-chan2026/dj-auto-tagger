@@ -617,5 +617,129 @@ class MainResumeTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
 
 
+# ---------------------------------------------------------------------------
+# 5. Latin Pop 廃止 → #LatinPop タグ化
+# ---------------------------------------------------------------------------
+
+class LatinPopAbolitionTests(unittest.TestCase):
+    def test_latin_pop_not_in_allowed_genres(self):
+        self.assertNotIn("Latin Pop", dj.ALLOWED_GENRES)
+        # 代替の振り分け先が許可リストに残っていること
+        for g in ("Main Stream", "Dance", "R & B", "Reggaeton", "Latin Afro", "Latin House", "Bachata", "Salsa", "World"):
+            self.assertIn(g, dj.ALLOWED_GENRES)
+
+    def test_hashtags_db_has_latinpop_and_examples_have_no_latin_pop(self):
+        rows = dj.load_hashtags_db()
+        by_tag = {r["hashtag"]: r for r in rows}
+        self.assertIn("#LatinPop", by_tag)
+        self.assertIn("Main Stream", by_tag["#LatinPop"]["example_genres"])
+        self.assertIn("World", by_tag["#LatinPop"]["example_genres"])
+        # 廃止したジャンル名が example_genres に残っていないこと
+        for r in rows:
+            self.assertNotIn("Latin Pop", r["example_genres"], r["hashtag"])
+        # A〜Z 順（#を除いた小文字名）で並んでいること
+        keys = [r["hashtag"].lstrip("#").lower() for r in rows]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_system_prompt_forbids_latin_pop_and_requires_latinpop_tag(self):
+        db_rows = dj.load_hashtags_db()
+        prompt = dj.build_system_prompt(db_rows, [])
+        self.assertIn("`Latin Pop` は廃止", prompt)
+        self.assertIn("絶対に使わない", prompt)
+        self.assertIn("`#LatinPop`", prompt)
+        self.assertIn("#LatinPop:", prompt)  # DBの説明もプロンプトに入る
+        self.assertIn("ラテンポップス -> `Main Stream` や `World`", prompt)
+        # 許可ジャンル一覧に Latin Pop が入らない
+        genre_line = [ln for ln in prompt.splitlines() if ln.strip().startswith("Main Stream, Cumbia")][0]
+        self.assertNotIn("Latin Pop", genre_line)
+
+    def test_resolve_genre_maps_latin_pop_to_allowed_genre(self):
+        genre, is_latin_pop = dj.resolve_genre("Latin Pop", "")
+        self.assertTrue(is_latin_pop)
+        self.assertEqual(genre, dj.LATIN_POP_FALLBACK_GENRE)
+        self.assertIn(genre, dj.ALLOWED_GENRES)
+        # 大文字小文字・空白・記号のゆれ
+        for variant in ("latin pop", "LatinPop", "LATIN POP", " Latin  Pop "):
+            g, lp = dj.resolve_genre(variant, "")
+            self.assertTrue(lp, variant)
+            self.assertEqual(g, "World")
+        # 許可ジャンルはそのまま
+        self.assertEqual(dj.resolve_genre("Reggaeton", ""), ("Reggaeton", False))
+        self.assertEqual(dj.resolve_genre("Main Stream", ""), ("Main Stream", False))
+        # 許可リストにないAI値は、元ファイルの許可ジャンルにフォールバック（従来どおり）
+        self.assertEqual(dj.resolve_genre("Pop", "House"), ("House", False))
+        # 元ファイルの genre が Latin Pop だった場合も振り替える
+        self.assertEqual(dj.resolve_genre("", "Latin Pop"), ("World", True))
+        # どれも該当なしは Main Stream
+        self.assertEqual(dj.resolve_genre("Holiday", "Holiday"), ("Main Stream", False))
+
+    def test_ensure_latinpop_tag(self):
+        self.assertEqual(dj.ensure_latinpop_tag(""), "#LatinPop")
+        self.assertEqual(dj.ensure_latinpop_tag("#Pop"), "#Pop, #LatinPop")
+        # すでにあるなら重複させない・表記ゆれを統一
+        self.assertEqual(dj.ensure_latinpop_tag("#LatinPop, #Pop"), "#LatinPop, #Pop")
+        self.assertEqual(dj.ensure_latinpop_tag("#Pop, #latinpop"), "#Pop, #LatinPop")
+        self.assertEqual(dj.ensure_latinpop_tag("#Pop, #LatinPop, #LatinPop"), "#Pop, #LatinPop")
+        self.assertTrue(dj.has_latinpop_tag("#Navidad, #LatinPop"))
+        self.assertFalse(dj.has_latinpop_tag("#Navidad, #Pop"))
+
+    def test_main_replaces_latin_pop_genre_and_adds_grouping_tag(self):
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "latin"
+            folder.mkdir()
+            (folder / "track1.mp3").write_bytes(b"audio1")
+            (folder / "track2.mp3").write_bytes(b"audio2")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            written = []
+
+            def fake_meta(path):
+                meta = fake_read_audio_meta(path)
+                # 2曲目は元ファイルの genre が Latin Pop のまま残っているケース
+                meta["genre"] = "Latin Pop" if path.name == "track2.mp3" else ""
+                return meta
+
+            def fake_call_gemini(api_key, model, system_prompt, items, audio_clips=None, scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    r = main_fake_result([it])[0]
+                    if it["filename"] == "track1.mp3":
+                        # AIが誤って廃止ジャンルを返したケース（タグは付け忘れ）
+                        r["genre"] = "Latin Pop"
+                        r["grouping"] = "#Pop"
+                    else:
+                        # AIの genre は許可リスト外、元ファイルが Latin Pop だったケース
+                        r["genre"] = ""
+                        r["grouping"] = "#Navidad"
+                    res.append(r)
+                return res
+
+            def fake_write(fpath, new_title, new_artist, new_genre, year, grouping, comment, album_artist=""):
+                written.append((fpath.name, new_genre, grouping))
+
+            out = io.StringIO()
+            argv = [
+                "dj_tagger.py", str(folder), "--review", "--no-audio", "--no-riddim-search",
+                "--sleep", "0", "--no-cache",
+            ]
+            with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "TESTKEY"}), \
+                    mock.patch.object(dj, "CACHE_PATH", cache_path), \
+                    mock.patch.object(dj, "read_audio_meta", side_effect=fake_meta), \
+                    mock.patch.object(dj, "call_gemini", side_effect=fake_call_gemini), \
+                    mock.patch.object(dj, "write_audio_meta", side_effect=fake_write), \
+                    mock.patch.object(sys, "argv", argv), \
+                    mock.patch("builtins.input", return_value="y"), \
+                    contextlib.redirect_stdout(out):
+                dj.main()
+
+            by_name = {name: (genre, group) for name, genre, group in written}
+            self.assertEqual(by_name["track1.mp3"][0], "World")
+            self.assertEqual(by_name["track1.mp3"][1], "#Pop, #LatinPop")
+            self.assertEqual(by_name["track2.mp3"][0], "World")
+            self.assertEqual(by_name["track2.mp3"][1], "#Navidad, #LatinPop")
+            for _, genre, _ in written:
+                self.assertIn(genre, dj.ALLOWED_GENRES)
+                self.assertNotEqual(genre, "Latin Pop")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -48,7 +48,7 @@ ALLOWED_GENRES = [
     "Main Stream", "Cumbia", "Reggaeton", "Hip Hop", "R & B", "Merengue",
     "Dance", "House", "Transition", "Bachata", "Salsa", "Reggae", "Afrobeats",
     "K-Pop", "EDM", "Guaracha", "J Rap", "Dancehall", "J-Pop",
-    "Latin Pop", "Latin House", "Rock", "Moombahton", "Sound Effect", "Chacha",
+    "Latin House", "Rock", "Moombahton", "Sound Effect", "Chacha",
     "Funki", "Latin Afro", "French", "Spanish Reggae", "Disco",
     "Dembow", "Latin Trap", "Soca", "World", "Spanish Rap", "Soundtrack",
     "Kids", "Instrumental", "Jazz"
@@ -166,6 +166,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - 必ず以下の許可リストの中から最も適切な1つを完全一致で選んでください:
      {", ".join(ALLOWED_GENRES)}
    - 洋楽ポップス・Top40系の純粋なポップ楽曲は「Pop」ではなく「Main Stream」にしてください。ただし、Hip Hop や R & B ベースのクロスオーバー曲（例: Arizona Zervas「ROXANNE」など）は無理に「Main Stream」にせず、土台のジャンル（「Hip Hop」や「R & B」）を選び、ポップ要素があれば grouping に `#Pop` を付けてください。
+   - **`Latin Pop` は廃止（使用禁止）**: `Latin Pop` は許可リストから廃止したので、`genre` には絶対に使わないでください。これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップスなど）は、曲調に合わせて次の許可ジャンルへ振り分けてください（例: ダンス・ポップ調 -> `Main Stream` または `Dance`、R&B寄り -> `R & B`、レゲエトン／デンボウ調 -> `Reggaeton`、ラテン・アフロ -> `Latin Afro`、ラテン・ハウス -> `Latin House`、バチャータ -> `Bachata`、サルサ -> `Salsa`、その他のラテン歌モノ・伝統系 -> `World`）。そして、ラテンポップス／スペイン語ポップスに該当する曲の `grouping` には **必ず `#LatinPop`** を含めてください。
    - **Transition ジャンルの特別ルール**:
      - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
    - **日本のアーティストの特別ルール**:
@@ -191,10 +192,12 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
    - **Hip Hop ジャンルの必須ルール**:
      - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
+   - **`#LatinPop` の必須ルール**:
+     - `genre` の `Latin Pop` は廃止したので、ラテンポップス／スペイン語圏のポップス・歌モノ（以前 `Latin Pop` に分類していた曲）は、`genre` を他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` / `World` など）に振り分けたうえで、`grouping` に **必ず `#LatinPop`** を含めてください。
    - **クリスマスソングの必須ルール**:
      - 英語のクリスマスソング（英語で歌われるクリスマス・ホリデー曲）の場合は、**必ず** `#Christmas` を `grouping` に含めてください。
      - スペイン語のクリスマスソング（`Navidad` / `Villancico` など、ラテン・スペイン語圏のクリスマス曲）の場合は、**必ず** `#Navidad` を `grouping` に含めてください。
-     - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Latin Pop`、その他ラテン系 -> `World` など）。
+     - クリスマス曲でも `genre` は曲調に合わせて通常の許可ジャンルから選んでください（`Holiday` は廃止なので絶対に使わない。例: 洋楽ポップス -> `Main Stream`、R&B系 -> `R & B`、サルサ -> `Salsa`、バチャータ -> `Bachata`、レゲエトン／デンボウ -> `Reggaeton`、ラテンポップス -> `Main Stream` や `World`（＋ grouping に `#LatinPop`）、その他ラテン系 -> `World` など）。
      - `#Christmas` / `#Navidad` は上の1〜3個の枠の中で、他のサブジャンルタグ（Hip Hopの地域タグや `#Pop` など）と併用して構いません（例: `#Christmas, #Pop`）。
      - 英語・スペイン語以外（日本語など）のクリスマス曲は、今までどおり通常のジャンル・グループルール（`J-Pop` / `J Rap` など）に従ってください。
    - **#SNSTrend について**:
@@ -573,6 +576,72 @@ def merge_comma_tags(existing: str, incoming: str) -> str:
                 seen.add(s)
                 parts.append(s)
     return ", ".join(parts)
+
+
+LATIN_POP_TAG = "#LatinPop"
+# AIが誤って廃止ジャンル「Latin Pop」を返したときに振り替える許可ジャンル
+LATIN_POP_FALLBACK_GENRE = "World"
+
+
+def _compact_slug(text: str) -> str:
+    return re.sub(r"[\s_\-]+", "", unicodedata.normalize("NFKC", text or "").strip().lower())
+
+
+def is_latin_pop_genre(value: str) -> bool:
+    """廃止した「Latin Pop」ジャンルか（大文字小文字・空白・記号の違いを吸収）。"""
+    return _compact_slug(value) == "latinpop"
+
+
+def is_latinpop_tag(tag: str) -> bool:
+    """`#LatinPop` タグか（`#latinpop` などの表記ゆれも含む）。"""
+    return _compact_slug((tag or "").strip().lstrip("#")) == "latinpop"
+
+
+def has_latinpop_tag(grouping: str) -> bool:
+    return any(is_latinpop_tag(p) for p in (grouping or "").split(","))
+
+
+def ensure_latinpop_tag(grouping: str) -> str:
+    """grouping に `#LatinPop` がなければ末尾に追記し、表記ゆれは `#LatinPop` に統一する。"""
+    parts = []
+    found = False
+    for raw in (grouping or "").split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        if is_latinpop_tag(s):
+            if not found:
+                parts.append(LATIN_POP_TAG)
+                found = True
+            continue
+        if s not in parts:
+            parts.append(s)
+    if not found:
+        parts.append(LATIN_POP_TAG)
+    return ", ".join(parts)
+
+
+def resolve_genre(ai_genre: str, meta_genre: str = "") -> tuple:
+    """AIが返した genre を許可リストに収める（Latin Pop 廃止の振り替え付き）。
+
+    戻り値: (採用するジャンル, Latin Pop として扱うか)
+    - AIの genre が許可リストにあればそのまま採用
+    - AIが廃止した「Latin Pop」を返したら LATIN_POP_FALLBACK_GENRE に振り替え、True を返す
+    - 許可リストに無い値は、元ファイルの genre が許可リストにあればそれを使う
+      （元ファイルの genre まで「Latin Pop」の場合は代替ジャンルに振り替え、True を返す）
+    - どれも該当しなければ Main Stream
+    """
+    g = (ai_genre or "").strip()
+    if g in ALLOWED_GENRES:
+        return g, False
+    if is_latin_pop_genre(g):
+        return LATIN_POP_FALLBACK_GENRE, True
+    old = (meta_genre or "").strip()
+    if old in ALLOWED_GENRES:
+        return old, False
+    if is_latin_pop_genre(old):
+        return LATIN_POP_FALLBACK_GENRE, True
+    return "Main Stream", False
 
 
 RIDDIM_RE = re.compile(r"\briddim\b", re.IGNORECASE)
@@ -1465,9 +1534,7 @@ def main():
             if exact_key in artist_exact_map:
                 new_artist = artist_exact_map[exact_key]
             new_artist = normalize_latin_accents(new_artist)
-            new_genre = (r.get("genre") or "").strip()
-            if new_genre not in ALLOWED_GENRES:
-                new_genre = meta["genre"] or "Main Stream"
+            new_genre, ai_latin_pop = resolve_genre(r.get("genre"), meta["genre"])
             new_album_artist = resolve_album_artist_en(
                 meta.get("album_artist", ""),
                 meta.get("artist", ""),
@@ -1482,6 +1549,9 @@ def main():
             final_year = meta_year or ai_year
 
             merged_group = normalize_latin_accents(merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip()))
+            if ai_latin_pop or has_latinpop_tag(merged_group):
+                # Latin Pop 廃止：genre は代替ジャンルへ振り替えたうえで、grouping に #LatinPop を必ず付ける
+                merged_group = ensure_latinpop_tag(merged_group)
             ai_comment = (r.get("comment") or "").strip()
             trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
             if trans_genre:
@@ -1604,6 +1674,8 @@ def main():
                         print(f"  [実音確認OK] [{entry_idx + 1}] {e['fpath'].name}: {e['new_genre']} のまま")
                     re_comment = normalize_riddim_comment((r.get("comment") or "").strip(), e["new_genre"])
                     e["merged_group"] = merge_comma_tags(e["merged_group"], (r.get("grouping") or "").strip())
+                    if has_latinpop_tag(e["merged_group"]):
+                        e["merged_group"] = ensure_latinpop_tag(e["merged_group"])
                     e["merged_comment"] = merge_comma_tags(e["merged_comment"], re_comment)
 
             if a_start + audio_batch_size < len(latin_trap_indices):

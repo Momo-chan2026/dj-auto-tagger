@@ -105,7 +105,11 @@
 
 3. ジャンル振り分けルール
    - `Holiday` ジャンルは廃止（使用しない）
-   - クリスマスソングも `Holiday` は使わず、曲調どおりの通常ジャンル（`Main Stream` / `R & B` / `Salsa` / `Bachata` / `Reggaeton` / `Latin Pop` など）を選び、グループ欄にクリスマスタグを付与（下の4参照）
+   - クリスマスソングも `Holiday` は使わず、曲調どおりの通常ジャンル（`Main Stream` / `R & B` / `Salsa` / `Bachata` / `Reggaeton` / `World` など。`Latin Pop` は廃止）を選び、グループ欄にクリスマスタグを付与（下の4参照）
+   - `Latin Pop` ジャンルは廃止（2026-12-21〜・使用しない）
+     ・これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップス等）は、曲調に合わせて他の許可ジャンルへ振り分け（例: ダンス・ポップ調 → `Main Stream` / `Dance`、R&B寄り → `R & B`、レゲエトン／デンボウ調 → `Reggaeton`、ラテン・アフロ → `Latin Afro`、ラテン・ハウス → `Latin House`、バチャータ → `Bachata`、サルサ → `Salsa`、その他のラテン歌モノ・伝統系 → `World`）
+     ・そのうえで、グループ欄に `#LatinPop` を必ず付与する
+     ・AIが誤って `genre` に `Latin Pop` を返した場合も、プログラム側で `World` に振り替えてグループ欄に `#LatinPop` を自動追記する（元ファイルの genre が `Latin Pop` だった場合も同様）
    - 洋楽ポップス・Top40系: 「Pop」は使わず「Main Stream」に統一（ただし Hip Hop / R&B ベースのクロスオーバー曲は土台のジャンルを選び、ポップ要素があればグループ欄に `#Pop` を付与）
    - タイトル／ファイル名に `(House Edit)` や `Transition` 等のジャンル・用途表記がある場合はそのジャンルを優先
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
@@ -123,7 +127,8 @@
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
-     ・`#Navidad`: スペイン語のクリスマスソング（`Navidad` / `Villancico` などラテン・スペイン語圏のクリスマス曲）には必ず付与
+     ・`#LatinPop`（2026-12-21〜）: ラテンポップス・スペイン語圏のポップス／歌モノには必ず付与（`genre` には `Latin Pop` を使わず、`Main Stream` / `World` / `Reggaeton` 等へ振り分けたうえで付ける）
+     ・`#Navidad`: スペイン語のクリスマスソング（`Navidad` / `Villancico` などラテン・スペイン語圏のクリスマス曲）には必ず付与（`Latin Pop` は廃止したので使わない）
        （クリスマスタグは上の1〜3個の枠内で、Hip Hopの地域タグや `#Pop` などと併用可。例: `#Christmas, #Pop`。英語・スペイン語以外のクリスマス曲は通常ルールどおり）
      ・`#SNSTrend`（2026-12-21〜）: ピクルが毎朝配信するDJ向けトレンド曲専用。AIの判断では付けず、`pickle_trend_tracks.json`（配信曲リスト）との照合でプログラムが自動付与
        （新規タグ付けの `dj_tagger.py` と、既存ライブラリ用の `itunes_snstrend_tagger.py` の両方。既存のグループタグは残し、#SNSTrend を重複させない）
@@ -167,6 +172,13 @@
    - バッチ検索が失敗・タイムアウトしたときは1キーワードずつ検索し直し、1つの変なキーワードで全体が止まらないようにした（オートメーション許可エラー -1743 はすぐに案内を表示）
    - AppleScript内のタイムアウトを指定（検索 300秒・読み書き/全曲フォールバック 600秒）
    - `3_tag_itunes_snstrend.command` の終了コード表示を修正（変数名を `EXIT_CODE` にして `printf` で表示、実際の終了コードがそのまま出る）
+
+7-4. Latin Pop ジャンル廃止 → #LatinPop タグ化（2026-12-21〜）
+   - `ALLOWED_GENRES` から `Latin Pop` を削除し、`genre` には使わないようにした
+   - これまで `Latin Pop` に分類していた曲は、曲調に合わせて他の許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Latin Afro` / `Latin House` / `Bachata` / `Salsa` / `World` 等）へ振り分け、グループ欄に `#LatinPop` を必ず付与するよう AI へのプロンプト（genre と grouping のルール、クリスマス曲の例）を更新
+   - AIが誤って `genre` に `Latin Pop` を返したときの安全策として、`resolve_genre()` で `World` に振り替え、`ensure_latinpop_tag()` でグループ欄に `#LatinPop` を自動追記（`#latinpop` 等の表記ゆれは `#LatinPop` に統一・重複追記なし。元ファイルの genre が `Latin Pop` だった場合も同じ）
+   - `hashtags_db.csv` に `#LatinPop` を追加し、`#Navidad` / `#SNSTrend` の例ジャンルから `Latin Pop` を除去
+   - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

@@ -36,12 +36,12 @@ if [ -d ".git" ]; then
 fi
 
 python3 itunes_snstrend_tagger.py "$@"
-STATUS=$?
+EXIT_CODE=$?
 
 echo ""
-if [ "$STATUS" -ne 0 ]; then
-  echo "（エラーで終了しました。終了コード: $STATUS）"
+if [ "$EXIT_CODE" -ne 0 ]; then
+  printf '（エラーで終了しました。終了コード: %s）\n' "$EXIT_CODE"
 fi
 echo "Enterキーで閉じます..."
 read -r _ 2>/dev/null
-exit "$STATUS"
+exit "$EXIT_CODE"

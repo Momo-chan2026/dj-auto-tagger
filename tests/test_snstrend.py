@@ -11,6 +11,9 @@
   - Grouping への #SNSTrend 追記（既存タグを消さない・重複させない）
   - dj_tagger.py のタグ付け結果への自動マージ（main() をモックで実行）
   - itunes_snstrend_tagger.py の AppleScript 出力パース・候補抽出・確認入力・書き込み（osascriptはモック）
+  - 配信曲タイトルからの検索キーワード抽出（括弧・アクセント・アポストロフィ・短いタイトル）
+  - whose name contains のバッチ検索（重複除去・バッチ失敗時の1件ずつ再試行・-1743は即エラー・タイムアウト）
+  - 3_tag_itunes_snstrend.command の構文チェックと終了コード表示
 """
 
 import ast
@@ -19,6 +22,7 @@ import csv
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -403,6 +407,223 @@ class ItunesTaggerTests(unittest.TestCase):
                         for sub in ast.walk(ann):
                             if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
                                 self.fail("3.10以降の型注釈 `|` を %s の %s で使用しています" % (path.name, node.name))
+
+
+class KeywordSearchTests(unittest.TestCase):
+    def _row(self, pid, name, artist, grouping=""):
+        return it.FIELD_SEP.join([pid, name, artist, grouping]) + it.ROW_SEP
+
+    def test_keywords_for_title(self):
+        cases = [
+            ("Flower In A Hurricane (feat. Tame Impala, SZA, King Gizzard & the Lizard Wizard)", "hurricane"),
+            ("SUZUKI (from GTAVI: The Album)", "suzuki"),
+            ("Jamaican (Bam Bam)", "jamaican"),
+            ("Mi Chico (Official - Jason Derulo x Melody)", "chico"),
+            ("Dior (feat. Chrystal)", "dior"),
+            ("Dior (Radio Edit)", "dior"),
+            ("Raindance (Intro)", "raindance"),
+            ("SLICK - Remix", "slick"),
+            ("DOD", "dod"),
+            ("DtMF", "dtmf"),
+            ("BODY (danz)", "body"),
+            ("Up", "up"),
+        ]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(it.keywords_for_title(title)[0], expected)
+
+    def test_keywords_keep_apostrophe_and_accent_variants(self):
+        self.assertEqual(it.keywords_for_title("Shotta's."), ["shottas", "Shotta's"])
+        accented = it.keywords_for_title("Recházame")
+        self.assertIn("rechazame", accented)
+        self.assertIn("Recházame", accented)
+        # アクセント付きの元表記は、正規化キーワードではヒットしない場合があるので併用する
+        self.assertEqual(it.keywords_for_title("Café"), ["cafe", "Café"])
+
+    def test_keywords_empty_title(self):
+        self.assertEqual(it.keywords_for_title(""), [])
+        self.assertEqual(it.keywords_for_title("   "), [])
+        self.assertEqual(it.keywords_for_title("!!!"), [])
+
+    def test_extract_search_keywords_dedupes_case_insensitively(self):
+        tracks = [
+            {"title": "Housewife"},
+            {"title": "HOUSEWIFE"},
+            {"title": "Raindance (feat. Tems)"},
+            {"title": "DOD"},
+            "not-a-dict",
+            {"artist": "no title"},
+        ]
+        self.assertEqual(it.extract_search_keywords(tracks), ["housewife", "raindance", "dod"])
+
+    def test_real_trend_tracks_all_have_keywords(self):
+        matcher = sns.load_trend_matcher(ROOT / "pickle_trend_tracks.json")
+        keywords = it.extract_search_keywords(matcher.tracks)
+        self.assertGreaterEqual(len(keywords), len(matcher.tracks))
+        for t in matcher.tracks:
+            with self.subTest(title=t["title"]):
+                title_keywords = it.keywords_for_title(t["title"])
+                self.assertTrue(title_keywords)
+                # キーワードのどれかは必ず元のタイトル文字列（大文字小文字無視）に含まれる
+                self.assertTrue(any(k.lower() in t["title"].lower() for k in title_keywords), title_keywords)
+
+    def test_build_keyword_search_script(self):
+        script = it.build_keyword_search_script("Music", ["hurricane", 'Shotta"s', "Recházame"], 300)
+        self.assertIn("with timeout of 300 seconds", script)
+        self.assertIn(
+            'every track of library playlist 1 whose name contains "hurricane" '
+            'or name contains "Shotta\\"s" or name contains "Recházame"',
+            script,
+        )
+        self.assertIn("set outRows to {}", script)
+        self.assertIn("character id 31", script)
+        self.assertIn("persistent ID of t", script)
+        self.assertIn("end timeout", script)
+
+        for mode in ("bulk", "loop"):
+            self.assertIn("with timeout of 600 seconds", it.build_fetch_script("Music", mode))
+        self.assertIn("with timeout of 600 seconds", it.build_read_grouping_script("Music", "PID1"))
+        self.assertIn("with timeout of 600 seconds", it.build_write_grouping_script("Music", "PID1", "#X"))
+
+    def test_fetch_tracks_by_keywords_batches_and_dedupes(self):
+        scripts = []
+
+        def runner(script, timeout=0):
+            scripts.append((script, timeout))
+            if 'contains "housewife"' in script:
+                return self._row("P1", "Housewife", "Tate McRae") + self._row("P2", "Raindance (Intro)", "Dave")
+            if 'contains "suzuki"' in script:
+                return self._row("P2", "Raindance (Intro)", "Dave") + self._row("P3", "Suzuki", "Fuerza Regida", "#Pop")
+            return ""
+
+        keywords = ["housewife", "raindance", "extra0", "extra1", "suzuki", "extra2"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tracks = it.fetch_tracks_by_keywords("Music", keywords, runner=runner, batch_size=2)
+
+        self.assertEqual(len(scripts), 3)  # 6 keywords / batch_size 2
+        self.assertEqual([t["pid"] for t in tracks], ["P1", "P2", "P3"])
+        self.assertEqual(tracks[2]["grouping"], "#Pop")
+        self.assertEqual(scripts[0][1], 330)  # apple_timeout 300 + 30
+        printed = out.getvalue()
+        self.assertIn("照合中... [1/3] (2曲確認)", printed)
+        self.assertIn("照合中... [2/3] (2曲確認)", printed)
+        self.assertIn("照合中... [3/3] (3曲確認)", printed)
+
+    def test_fetch_tracks_by_keywords_splits_failing_batch(self):
+        calls = []
+
+        def runner(script, timeout=0):
+            calls.append(script)
+            if script.count("name contains") > 1:
+                raise RuntimeError("AppleScript failed: weird keyword")
+            if 'contains "bad"' in script:
+                raise RuntimeError("AppleScript failed: bad keyword")
+            if 'contains "housewife"' in script:
+                return self._row("P1", "Housewife", "Tate McRae")
+            return ""
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tracks = it.fetch_tracks_by_keywords("Music", ["housewife", "bad", "suzuki"], runner=runner, batch_size=3)
+
+        self.assertEqual([t["pid"] for t in tracks], ["P1"])
+        self.assertEqual(len(calls), 4)  # 3件バッチ 1回 + 1件ずつ 3回
+        self.assertIn("1キーワードずつ検索し直します", out.getvalue())
+        self.assertIn("「bad」の検索に失敗したためスキップしました", out.getvalue())
+
+    def test_fetch_tracks_by_keywords_timeout_falls_back_to_single_keywords(self):
+        calls = []
+
+        def runner(script, timeout=0):
+            calls.append(script)
+            if script.count("name contains") > 1:
+                raise subprocess.TimeoutExpired("osascript", timeout)
+            if 'contains "housewife"' in script:
+                return self._row("P1", "Housewife", "Tate McRae")
+            raise subprocess.TimeoutExpired("osascript", timeout)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tracks = it.fetch_tracks_by_keywords("Music", ["housewife", "slow"], runner=runner, batch_size=2)
+
+        self.assertEqual([t["pid"] for t in tracks], ["P1"])
+        self.assertEqual(len(calls), 3)  # 2件バッチ 1回 + 1件ずつ 2回
+        self.assertIn("タイムアウトしたため、1キーワードずつ検索し直します", out.getvalue())
+        self.assertIn("⚠ 「slow」の検索がタイムアウトしたためスキップしました", out.getvalue())
+
+    def test_fetch_tracks_by_keywords_permission_error_raises_immediately(self):
+        calls = []
+
+        def runner(script, timeout=0):
+            calls.append(script)
+            raise RuntimeError("execution error: Not authorized to send Apple events to Music. (-1743)")
+
+        with self.assertRaises(RuntimeError) as ctx:
+            it.fetch_tracks_by_keywords("Music", ["housewife", "raindance"], runner=runner)
+        self.assertEqual(len(calls), 1)  # 1件ずつ再試行せず、すぐエラー
+        self.assertIn("許可がありません", str(ctx.exception))
+        self.assertIn("オートメーション", str(ctx.exception))
+
+    def test_fetch_tracks_by_keywords_empty_keywords(self):
+        called = []
+        tracks = it.fetch_tracks_by_keywords("Music", [], runner=lambda script, timeout=0: called.append(script) or "")
+        self.assertEqual(tracks, [])
+        self.assertEqual(called, [])
+
+    def test_main_uses_keyword_search(self):
+        captured = {}
+
+        def fake_fetch(app_name, keywords, **kwargs):
+            captured["app"] = app_name
+            captured["keywords"] = list(keywords)
+            return [
+                {"pid": "P1", "name": "Housewife", "artist": "Tate McRae", "grouping": "#Pop"},
+                {"pid": "P2", "name": "Random Song", "artist": "Nobody", "grouping": ""},
+            ]
+
+        out = io.StringIO()
+        argv = ["itunes_snstrend_tagger.py", "--tracks", str(ROOT / "pickle_trend_tracks.json"), "--dry-run"]
+        with mock.patch.object(it, "detect_music_app", return_value="Music"), \
+                mock.patch.object(it, "fetch_tracks_by_keywords", side_effect=fake_fetch), \
+                mock.patch.object(it, "fetch_music_tracks", side_effect=AssertionError("全曲読み出しは使わない")), \
+                mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(out):
+            code = it.main()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["app"], "Music")
+        self.assertEqual(len(captured["keywords"]), 76)
+        self.assertIn("housewife", captured["keywords"])
+        printed = out.getvalue()
+        self.assertIn("[1] Tate McRae - Housewife", printed)
+        self.assertIn("DRY-RUN", printed)
+
+    def test_command_script_syntax_and_real_exit_code(self):
+        cmd_path = ROOT / "3_tag_itunes_snstrend.command"
+        res = subprocess.run(["bash", "-n", str(cmd_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
+        script = cmd_path.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            cmd = d / "3_tag_itunes_snstrend.command"
+            cmd.write_text(script, encoding="utf-8")
+            (d / "itunes_snstrend_tagger.py").write_text(
+                "import sys\nprint('エラー: テスト用')\nsys.exit(3)\n", encoding="utf-8")
+            res = subprocess.run(
+                ["bash", str(cmd)],
+                cwd=str(d),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+        self.assertEqual(res.returncode, 3)
+        self.assertIn("終了コード: 3）", res.stdout)
+        self.assertIn("Enterキーで閉じます", res.stdout)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,9 @@ DJ Tomomy - ミュージック(iTunes)内の既存曲に #SNSTrend を一括付�
 
 - Pickleの毎朝のDJトレンド配信で紹介された曲（pickle_trend_tracks.json）と、
   Macの「ミュージック」(または「iTunes」) のライブラリを AppleScript で照合する
+  - 配信曲リストの曲名から検索キーワードを作り、ミュージック側で「曲名にキーワードを含む曲」だけを
+    検索（whose name contains ...）するので、14,000曲を超えるライブラリでも数秒〜数十秒で終わる
+  - （検索キーワードが作れない場合のみ、全曲を読み出す方式にフォールバックする）
 - 一致した曲の Grouping（グループ欄）に #SNSTrend を追記する
   （既存のタグは消さない・#SNSTrend を重複させない）
 - すでに #SNSTrend が付いている曲はスキップ
@@ -14,19 +17,26 @@ Python 3.9 互換。
 """
 
 import argparse
+import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import confirm_prompt
 from snstrend_match import (
+    BRACKET_RE,
+    FEAT_TAIL_RE,
     SNSTREND_TAG,
+    SUFFIX_NOISE_RE,
     TREND_TRACKS_PATH,
     TrendMatcher,
     ensure_snstrend_tag,
     has_snstrend_tag,
     load_trend_matcher,
+    normalize_title,
+    normalize_title_loose,
 )
 
 FIELD_SEP = "\x1f"
@@ -61,12 +71,14 @@ def detect_music_app() -> Optional[str]:
 def build_fetch_script(app_name: str, mode: str = "bulk") -> str:
     """ライブラリ全曲の (persistent ID / 曲名 / アーティスト / Grouping) を読み出す AppleScript。"""
     if mode == "bulk":
-        return '''tell application "{app}"
-    set pids to persistent ID of every track of library playlist 1
-    set trackNames to name of every track of library playlist 1
-    set artists to artist of every track of library playlist 1
-    set groups to grouping of every track of library playlist 1
-end tell
+        return '''with timeout of 600 seconds
+    tell application "{app}"
+        set pids to persistent ID of every track of library playlist 1
+        set trackNames to name of every track of library playlist 1
+        set artists to artist of every track of library playlist 1
+        set groups to grouping of every track of library playlist 1
+    end tell
+end timeout
 set outRows to {{}}
 set n to count of pids
 repeat with i from 1 to n
@@ -84,35 +96,37 @@ set AppleScript's text item delimiters to (character id 30)
 return outRows as text'''.format(app=app_name)
 
     # 1曲ずつ読む安全な方式（bulk が失敗したときのフォールバック）
-    return '''tell application "{app}"
-    set outRows to {{}}
-    repeat with t in (every track of library playlist 1)
-        try
-            set pid to ""
-            set tName to ""
-            set tArtist to ""
-            set tGroup to ""
+    return '''with timeout of 600 seconds
+    tell application "{app}"
+        set outRows to {{}}
+        repeat with t in (every track of library playlist 1)
             try
-                set pid to (persistent ID of t) as string
+                set pid to ""
+                set tName to ""
+                set tArtist to ""
+                set tGroup to ""
+                try
+                    set pid to (persistent ID of t) as string
+                end try
+                try
+                    set v to name of t
+                    if v is not missing value then set tName to v as string
+                end try
+                try
+                    set v to artist of t
+                    if v is not missing value then set tArtist to v as string
+                end try
+                try
+                    set v to grouping of t
+                    if v is not missing value then set tGroup to v as string
+                end try
+                if pid is not "" then
+                    set end of outRows to (pid & (character id 31) & tName & (character id 31) & tArtist & (character id 31) & tGroup)
+                end if
             end try
-            try
-                set v to name of t
-                if v is not missing value then set tName to v as string
-            end try
-            try
-                set v to artist of t
-                if v is not missing value then set tArtist to v as string
-            end try
-            try
-                set v to grouping of t
-                if v is not missing value then set tGroup to v as string
-            end try
-            if pid is not "" then
-                set end of outRows to (pid & (character id 31) & tName & (character id 31) & tArtist & (character id 31) & tGroup)
-            end if
-        end try
-    end repeat
-end tell
+        end repeat
+    end tell
+end timeout
 set AppleScript's text item delimiters to (character id 30)
 return outRows as text'''.format(app=app_name)
 
@@ -131,8 +145,17 @@ def run_osascript(script: str, timeout: int = 120) -> str:
     return proc.stdout
 
 
+def _is_permission_error(err: str) -> bool:
+    return (
+        "-1743" in err
+        or "Not authorized" in err
+        or "許可されていない" in err
+        or "not allowed" in err.lower()
+    )
+
+
 def _friendly_music_error(err: str, app_name: str) -> str:
-    if "-1743" in err or "Not authorized" in err or "許可されていない" in err or "not allowed" in err.lower():
+    if _is_permission_error(err):
         return (
             "「%s」を操作する許可がありません。\n"
             "システム設定 → プライバシーとセキュリティ → オートメーション を開き、"
@@ -170,13 +193,13 @@ def fetch_music_tracks(
 ) -> List[Dict[str, str]]:
     """ライブラリ全曲を読み込む。まず高速な一括読み込み、だめなら1曲ずつ読む方式に切り替える。"""
     try:
-        out = runner(build_fetch_script(app_name, "bulk"), timeout=300)
+        out = runner(build_fetch_script(app_name, "bulk"), timeout=630)
     except subprocess.TimeoutExpired:
         print("  （一括読み込みがタイムアウトしました。時間はかかりますが1曲ずつ読み込みます...）")
         out = None
     except RuntimeError as e:
         err = str(e)
-        if "-1743" in err or "Not authorized" in err:
+        if _is_permission_error(err):
             raise RuntimeError(_friendly_music_error(err, app_name))
         print("  （一括読み込みができませんでした。1曲ずつ読み込む方式に切り替えます...）")
         out = None
@@ -189,12 +212,192 @@ def fetch_music_tracks(
         print("  （一括読み込みで曲を取得できませんでした。1曲ずつ読み込む方式に切り替えます...）")
 
     try:
-        out = runner(build_fetch_script(app_name, "loop"), timeout=600)
+        out = runner(build_fetch_script(app_name, "loop"), timeout=630)
     except subprocess.TimeoutExpired:
         raise RuntimeError("ミュージックのライブラリ読み込みがタイムアウトしました（時間をおいて再実行してください）。")
     except RuntimeError as e:
         raise RuntimeError(_friendly_music_error(str(e), app_name))
     return parse_tracks_output(out)
+
+
+# ---------------------------------------------------------------------------
+# 検索キーワード（whose name contains）で絞り込む方式
+# ---------------------------------------------------------------------------
+
+def _raw_clean_title(title: str) -> str:
+    """括弧書き・feat.・Remix等の末尾を外した、元の表記（大文字小文字・アクセント・アポストロフィを保つ）の曲名。"""
+    s = unicodedata.normalize("NFKC", title or "").strip()
+    s = BRACKET_RE.sub(" ", s)
+    s = FEAT_TAIL_RE.sub("", s)
+    s = SUFFIX_NOISE_RE.sub("", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s.strip(" .!?,;:-–—")
+
+
+def keywords_for_title(title: str) -> List[str]:
+    """1曲のタイトルから、ミュージックの「曲名にキーワードを含む曲」検索用のキーワードを作る。
+
+    - 括弧書き（feat./Remix/from ... など）を外した正規化タイトルから、3文字以上の最も長い単語を選ぶ
+      （例: "Flower In A Hurricane (feat. ...)" → "hurricane"、"SUZUKI (from GTAVI: The Album)" → "suzuki"）
+    - 3文字以上の単語が無い短いタイトル（"DOD" なども3文字なので対象、"Up" などは全体）は、正規化タイトル全体を使う
+    - アクセントやアポストロフィで正規化すると別の文字列になる場合は、元の表記（raw）も併用する
+      （例: "Recházame" → "rechazame" と "Recházame"、"Shotta's." → "shottas" と "Shotta's"）
+    """
+    keywords: List[str] = []
+    norm = normalize_title_loose(title) or normalize_title(title)
+    words = [w for w in norm.split() if len(w) >= 3]
+    if words:
+        primary = max(words, key=len)
+    elif norm:
+        primary = norm.replace(" ", "")
+    else:
+        primary = ""
+    if len(primary) >= 2:
+        keywords.append(primary)
+
+    raw = _raw_clean_title(title)
+    if len(raw) >= 2:
+        lowered = [k.lower() for k in keywords]
+        if raw.lower() not in lowered and not any(k in raw.lower() for k in lowered):
+            keywords.append(raw)
+    return keywords
+
+
+def extract_search_keywords(tracks: Sequence[Dict[str, Any]]) -> List[str]:
+    """配信曲リスト（matcher.tracks）の全タイトルから検索キーワードを集める（大文字小文字は区別せず重複除去）。"""
+    keywords: List[str] = []
+    seen: Set[str] = set()
+    for track in tracks:
+        if not isinstance(track, dict):
+            continue
+        title = str(track.get("title") or "")
+        for kw in keywords_for_title(title):
+            low = kw.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            keywords.append(kw)
+    return keywords
+
+
+def build_keyword_search_script(app_name: str, keywords: List[str], timeout_seconds: int = 300) -> str:
+    """曲名にキーワードのどれかを含む曲だけをミュージック側で検索し、情報を読み出す AppleScript。"""
+    conditions = " or ".join('name contains "%s"' % _as_escape(kw) for kw in keywords)
+    return '''with timeout of {timeout} seconds
+    ignoring case, diacriticals, hyphens, punctuation and white space
+        tell application "{app}"
+            set matchedTracks to (every track of library playlist 1 whose {conds})
+            set outRows to {{}}
+            repeat with t in matchedTracks
+                try
+                    set pid to ""
+                    set tName to ""
+                    set tArtist to ""
+                    set tGroup to ""
+                    try
+                        set pid to (persistent ID of t) as string
+                    end try
+                    try
+                        set v to name of t
+                        if v is not missing value then set tName to v as string
+                    end try
+                    try
+                        set v to artist of t
+                        if v is not missing value then set tArtist to v as string
+                    end try
+                    try
+                        set v to grouping of t
+                        if v is not missing value then set tGroup to v as string
+                    end try
+                    if pid is not "" then
+                        set end of outRows to (pid & (character id 31) & tName & (character id 31) & tArtist & (character id 31) & tGroup)
+                    end if
+                end try
+            end repeat
+        end tell
+    end ignoring
+end timeout
+set AppleScript's text item delimiters to (character id 30)
+set outText to outRows as text
+set AppleScript's text item delimiters to ""
+return outText'''.format(app=app_name, conds=conditions, timeout=int(timeout_seconds))
+
+
+def fetch_tracks_by_keywords(
+    app_name: str,
+    keywords: List[str],
+    runner: Callable[..., str] = run_osascript,
+    batch_size: int = 10,
+    apple_timeout: int = 300,
+) -> List[Dict[str, str]]:
+    """検索キーワードを少ない呼び出し回数（バッチ）にまとめて、一致する曲だけを読み出す。
+
+    whose はミュージック側で評価されるので、14,000曲を超えるライブラリでも数秒〜数十秒で終わる。
+    - 曲は pid で重複除去する
+    - バッチが失敗・タイムアウトしたら、1キーワードずつ検索し直す（1つの変なキーワードで全体が止まらない）
+    - オートメーション許可エラー（-1743）はすぐにはっきりしたエラーを出す
+    """
+    if batch_size < 1:
+        batch_size = 1
+    unique_keywords: List[str] = []
+    seen_keywords: Set[str] = set()
+    for kw in keywords:
+        if not kw:
+            continue
+        low = kw.lower()
+        if low in seen_keywords:
+            continue
+        seen_keywords.add(low)
+        unique_keywords.append(kw)
+
+    batches = [unique_keywords[i:i + batch_size] for i in range(0, len(unique_keywords), batch_size)]
+    tracks: List[Dict[str, str]] = []
+    seen_pids: Set[str] = set()
+    total = len(batches)
+    subprocess_timeout = apple_timeout + 30
+
+    def _run(keywords_in_call: List[str]) -> List[Dict[str, str]]:
+        script = build_keyword_search_script(app_name, keywords_in_call, apple_timeout)
+        return parse_tracks_output(runner(script, timeout=subprocess_timeout))
+
+    for idx, batch in enumerate(batches, start=1):
+        batch_tracks: List[Dict[str, str]] = []
+        failed = False
+        try:
+            batch_tracks = _run(batch)
+        except subprocess.TimeoutExpired:
+            failed = True
+            if len(batch) > 1:
+                print("  （検索 [%d/%d] がタイムアウトしたため、1キーワードずつ検索し直します...）" % (idx, total))
+        except RuntimeError as e:
+            err = str(e)
+            if _is_permission_error(err):
+                raise RuntimeError(_friendly_music_error(err, app_name))
+            failed = True
+            if len(batch) > 1:
+                print("  （検索 [%d/%d] ができなかったため、1キーワードずつ検索し直します...）" % (idx, total))
+
+        if failed:
+            for kw in batch:
+                try:
+                    batch_tracks.extend(_run([kw]))
+                except subprocess.TimeoutExpired:
+                    print("    ⚠ 「%s」の検索がタイムアウトしたためスキップしました" % kw)
+                except RuntimeError as e:
+                    err = str(e)
+                    if _is_permission_error(err):
+                        raise RuntimeError(_friendly_music_error(err, app_name))
+                    print("    ⚠ 「%s」の検索に失敗したためスキップしました（%s）" % (kw, err))
+
+        for t in batch_tracks:
+            pid = t.get("pid") or ""
+            if not pid or pid in seen_pids:
+                continue
+            seen_pids.add(pid)
+            tracks.append(t)
+        print("  照合中... [%d/%d] (%d曲確認)" % (idx, total, len(tracks)))
+
+    return tracks
 
 
 def _as_escape(val: str) -> str:
@@ -207,20 +410,24 @@ def _as_escape(val: str) -> str:
 
 
 def build_read_grouping_script(app_name: str, pid: str) -> str:
-    return '''tell application "{app}"
-    set t to (first track of library playlist 1 whose persistent ID is "{pid}")
-    set g to grouping of t
-    if g is missing value then return ""
-    return g as string
-end tell'''.format(app=app_name, pid=_as_escape(pid))
+    return '''with timeout of 600 seconds
+    tell application "{app}"
+        set t to (first track of library playlist 1 whose persistent ID is "{pid}")
+        set g to grouping of t
+        if g is missing value then return ""
+        return g as string
+    end tell
+end timeout'''.format(app=app_name, pid=_as_escape(pid))
 
 
 def build_write_grouping_script(app_name: str, pid: str, new_group: str) -> str:
-    return '''tell application "{app}"
-    set t to (first track of library playlist 1 whose persistent ID is "{pid}")
-    set grouping of t to "{group}"
-    return grouping of t
-end tell'''.format(app=app_name, pid=_as_escape(pid), group=_as_escape(new_group))
+    return '''with timeout of 600 seconds
+    tell application "{app}"
+        set t to (first track of library playlist 1 whose persistent ID is "{pid}")
+        set grouping of t to "{group}"
+        return grouping of t
+    end tell
+end timeout'''.format(app=app_name, pid=_as_escape(pid), group=_as_escape(new_group))
 
 
 # ---------------------------------------------------------------------------
@@ -311,19 +518,23 @@ def main() -> int:
         print("エラー: 「ミュージック」または「iTunes」アプリが見つかりませんでした。")
         return 1
 
-    print("🎵 %s のライブラリを読み込んでいます...（曲数が多いと1〜2分かかることがあります）" % app_name)
+    print("🎵 %s のライブラリでピクル配信曲を検索しています...（曲名キーワードで絞り込むので、曲数が多くても数十秒で終わります）" % app_name)
     try:
-        tracks = fetch_music_tracks(app_name)
+        keywords = extract_search_keywords(matcher.tracks)
+        if keywords:
+            tracks = fetch_tracks_by_keywords(app_name, keywords)
+        else:
+            tracks = fetch_music_tracks(app_name)
     except RuntimeError as e:
         print("エラー: %s" % e)
         return 1
 
     if not tracks:
-        print("%s に曲が見つかりませんでした。" % app_name)
+        print("%s のライブラリに、ピクル配信曲と一致しそうな曲は見つかりませんでした。" % app_name)
         return 0
 
     candidates, skipped_tag = find_candidates(tracks, matcher)
-    print("読み込んだ曲: %d曲" % len(tracks))
+    print("🔎 検索で確認した曲: %d曲" % len(tracks))
     print("🎯 ピクル配信曲と一致: %d曲（すでに %s が付いている曲: %d曲）" % (len(candidates) + skipped_tag, SNSTREND_TAG, skipped_tag))
 
     if not candidates:

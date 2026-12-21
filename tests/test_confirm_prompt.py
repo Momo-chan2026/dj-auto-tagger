@@ -405,6 +405,7 @@ class ItunesTaggerReviewPromptTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(sys, "argv", argv))
             stack.enter_context(mock.patch.object(it, "load_trend_matcher", return_value=matcher))
             stack.enter_context(mock.patch.object(it, "detect_music_app", return_value="Music"))
+            stack.enter_context(mock.patch.object(it, "fetch_tracks_by_keywords", return_value=tracks))
             stack.enter_context(mock.patch.object(it, "fetch_music_tracks", return_value=tracks))
             apply_mock = stack.enter_context(mock.patch.object(it, "apply_candidates", return_value=(1, 0, 0)))
             stack.enter_context(contextlib.redirect_stdout(out))

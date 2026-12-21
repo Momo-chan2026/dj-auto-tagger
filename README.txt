@@ -64,6 +64,27 @@
   ・ミュージック側で空にした項目は、ファイル側の該当タグも削除します
   ・内容の確認だけしたい場合は `--dry-run`、対象期間を変えたい場合は `--hours <時間>`（既定 24）を付けて実行できます
 
+■ リンク切れの曲（!マークの曲・ファイルが見つからない曲）を探してまとめる（5_find_missing_tracks.command）
+- ミュージックのライブラリ全曲（14,000曲以上）を軽くスキャンして、リンク切れの曲を専用プレイリスト「⚠️ リンク切れチェック」にまとめるツールです。
+  （曲の削除はしません。プレイリストの中身を見ながら、消してよい曲を自分で選んで削除できます）
+1. 「5_find_missing_tracks.command」をダブルクリック（初回は右クリック →「開く」）
+   ※初めて使うときは macOS から「ターミナル」が「ミュージック」を操作してよいか聞かれます。「OK」を押してください
+     （出てこない・許可されていない場合は、システム設定 → プライバシーとセキュリティ → オートメーション で「ターミナル」の「ミュージック」をオンに）
+   ※「5_find_missing_tracks.command」が見つからないときは、先に「2_run_tagger.command」を一度起動するか、ターミナルで `git pull` して最新版を取得してください
+   ※外付けドライブに入っている曲は、ドライブを接続した状態で実行してください
+2. ライブラリの曲数を確認して、500曲ずつ読み出します（`スキャン中... [500/14326]` のように進み具合が表示されます）
+   ※1チャンク（500曲）が失敗・タイムアウトしたときは、50曲ずつ → だめなら1曲ずつ（try付き）に自動で小分けにして読み直します
+3. スキャン結果が表示されます:
+   ・[場所なし/クラウド]: Musicに保存先の場所情報がない曲（Apple Musicのストリーミング曲など、もともとファイルがない曲も含まれます）
+   ・[ファイル実体なし]: 保存先に指定されたファイルが見つからない曲（Musicで「!」が付く前の隠れリンク切れも含みます）
+   ※先頭30曲までを `Artist - Title [状態]` の形で表示します（ファイル実体なしの曲は保存先パスも表示）
+4. プレイリストを作ってよければ `y` + Enter ／ 何もしないなら `n` + Enter
+   ※何も入れずに Enter（空Enter）では終了しません（もう一度入力を受け付けます）
+   ※30分間入力がない場合は自動で終了します（`--confirm-timeout <分>` で変更、`0` でタイムアウトなし）
+   ※確認すると、ミュージックのプレイリスト「⚠️ リンク切れチェック」を毎回作り直して（同じ名前のプレイリストを削除→新しく作成。曲のファイルやライブラリの曲は削除されません）、リンク切れの曲を persistent ID でまとめて入れます
+5. 完了後、ミュージックのプレイリスト「⚠️ リンク切れチェック」を開いて中身を確認し、消してよい曲は全選択（Command + A）→ Option + Delete で削除できます
+- 結果の確認だけしたい場合は `--dry-run`、プレイリスト名を変えたい場合は `--playlist "<名前>"` を付けて実行できます
+
 ■ GitHubで自動更新する場合（初回だけ・ファイル置き換え不要になります）
 1. GitHubから「dj-auto-tagger」フォルダを取得する（初回だけ）
    「ターミナル」を開いて、下の5行を1行ずつコピペして Enter
@@ -170,7 +191,7 @@
    - `Dancehall` / `Reggae` の曲の Riddim 名は、AIの記憶では書かず、2段階目の Google 検索で確認できた場合のみ `Diwali Riddim` のように「〇〇 Riddim」で追記（確認できなければ書かない、`Riddim` の二重表記は自動整形）。検索で確定した Riddim は、既存コメント内の Riddim 表記と入れ替え（二重記載は残さない）
 
 6. GitHub 自動アップデート
-   - `2_run_tagger.command` / `3_tag_itunes_snstrend.command` / `4_sync_music_to_serato.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得（配信曲リスト `pickle_trend_tracks.json` もここで更新される）
+   - `2_run_tagger.command` / `3_tag_itunes_snstrend.command` / `4_sync_music_to_serato.command` / `5_find_missing_tracks.command` 起動時に `git pull --rebase --autostash` で最新版を自動取得（配信曲リスト `pickle_trend_tracks.json` もここで更新される）
    - 新規タグ付けは `dj_tagger.py`、既存ライブラリは `3_tag_itunes_snstrend.command`（`itunes_snstrend_tagger.py`）が担当。照合ロジックは `snstrend_match.py` に共通化
    - `gemini_api_key.txt` / `tag_log.csv` / `.dj_tagger_cache.json` 等は `.gitignore` で除外し、GitHub へは送信しない
 
@@ -238,6 +259,18 @@
    - 書き込み前に番号付き一覧（Artist - Title、Genre / Group / Comment の書き込む値と現在の値）を表示し、`y` / スキップ番号 / `n` の確認（confirm_prompt 共通・30分タイムアウト・`--confirm-timeout`・`--dry-run` 対応）を経てから書き込む
    - 完了後に「Seratoで対象の曲を選んで 右クリック → Re-scan File Information（またはSeratoを再起動）」の案内を表示
    - `4_sync_music_to_serato.command` を追加（最新版の自動取得・hashtags_db.csv の引き継ぎ・python3 確認・Enterキーで閉じる）。ユニットテスト30件追加（計159件）
+
+7-8. リンク切れ曲の自動ピックアップ（2026-12-21〜・find_missing_tracks.py / 5_find_missing_tracks.command）
+   - ミュージック(iTunes)のライブラリ全曲からリンク切れの曲（!マークの曲・ファイルが見つからない曲）を探して、専用プレイリスト「⚠️ リンク切れチェック」にまとめるツールを追加（曲の削除はしない）
+   - タイムアウト対策として、全曲を1曲ずつ繰り返さず、`count of tracks of library playlist 1`（タイムアウト120秒）で曲数を取り、500曲ずつのチャンク（`tracks i thru j of library playlist 1`・タイムアウト300秒）で persistent ID / 曲名 / アーティスト / location を一括取得し、`スキャン中... [500/14326]` のように進捗を表示
+   - チャンクが失敗・タイムアウトしたときは50曲ずつ → だめなら1曲ずつ（try ... end try 付きの安全な読み出し）に自動でフォールバックし、1曲の変な曲・クラウド曲で全体が止まらないようにした（オートメーション許可エラー -1743 はすぐに案内を表示）
+   - リンク切れの判定:
+     ・[場所なし/クラウド]: location が missing value（Musicに保存先の場所情報がない曲。Apple Musicのストリーミング曲など、もともとファイルがない曲も含む）
+     ・[ファイル実体なし]: location はあるが `os.path.exists` でファイルが見つからない曲（Musicで「!」が付く前の隠れリンク切れも検出）
+     ・状態ごとの曲数と先頭30曲のプレビュー（`Artist - Title [状態]`・ファイル実体なしは保存先パスも表示）を表示
+   - `y` + Enter の確認後（confirm_prompt 共通・30分タイムアウト・`--confirm-timeout`・`--dry-run` 対応）に、ミュージックのプレイリスト「⚠️ リンク切れチェック」を毎回作り直して（同じ名前のプレイリストを削除→新規作成。曲のファイルやライブラリの曲は削除しない）から、persistent ID でバッチ（50曲ずつ）に分けて曲を追加
+   - 完了後に「ミュージックアプリのプレイリスト「⚠️ リンク切れチェック」にまとめました！中身を確認して、消してよい曲は全選択（Command + A）→ Option + Delete で削除できます。」と案内
+   - `5_find_missing_tracks.command` を追加（最新版の自動取得・hashtags_db.csv の引き継ぎ・python3 確認・終了コード表示・Enterキーで閉じる）。ユニットテスト62件追加（計221件）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

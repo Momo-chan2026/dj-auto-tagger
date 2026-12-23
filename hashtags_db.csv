@@ -1,16 +1,15 @@
 hashtag,description,example_genres
-#Atlanta,アトランタ発のトラップ／バウンス系など南部クラブで定番のHip Hop,Hip Hop
 #Canada,トロントなどカナダ発のメロウ〜バウンシーなHip Hop・R&B,Hip Hop / R & B
 #Christmas,英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）,Main Stream / R & B / Jazz
 #CityPop,日本のシティポップ（J-Popジャンル専用）,J-Pop
 #DancePop,アップテンポでキャッチー、フロアでも歌って踊れるポップチューン,Main Stream / Dance
 #Drill,重低音と細かく刻むハイハットが特徴のダークで攻撃的なヒップホップ,Hip Hop / J Rap
-#EastCoast,イーストコースト（NYなど東海岸）のブーンバップ系やハードなHip Hop,Hip Hop
+#EastCoast,イーストコースト（NY・NJ・Philadelphia・Boston・DC・Baltimore・DMV等）のブーンバップ系やハードなHip Hop（米国4大エリアの1つ）,Hip Hop
 #Indie,インディーポップ／ロック寄りのおしゃれで個性的なラウンジ向きサウンド,Main Stream / Rock
 #Jap-R&B,日本のR&B（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
 #Jap-Reggae,日本のレゲエ（ジャンルはJ Rapに入れたうえでグループに付ける）,J Rap
 #LatinPop,ラテンポップス・スペイン語圏のポップス／歌モノ（genre には Latin Pop を使わず Main Stream / Dance / R & B / Reggaeton 等の既存ラテンジャンルへ振り分け、World には入れず、このタグを付与。Salsa / Bachata / Merengue / Cumbia には付けない）,Main Stream / Dance / R & B / Reggaeton
-#Midwest,シカゴ・デトロイト・セントルイスなどアメリカ中西部発のHip Hop,Hip Hop
+#Midwest,中西部（Chicago・Detroit・St. Louis・Cleveland・Minneapolis等）発のHip Hop（米国4大エリアの1つ）,Hip Hop
 #Navidad,スペイン語のクリスマスソング（Navidad / Villancico などラテン・スペイン語圏のクリスマス曲。World には入れない）,Main Stream / Dance / Salsa / Bachata / Merengue / Cumbia / Reggaeton
 #NeoSoul,ジャズやR&Bをベースにした温かみのあるソウルフルで大人っぽい曲,R & B
 #NJS,ニュージャックスウィング（80s末〜90s初頭の跳ねるR&Bビート）,R & B / Hip Hop
@@ -20,7 +19,7 @@ hashtag,description,example_genres
 #Sensual,センシュアル・バチャータ（Bachataジャンル専用。他ジャンルには絶対付けない）,Bachata
 #SNSTrend,ピクルが毎朝配信するDJ向けトレンド曲専用（PickleのDJトレンド配信で紹介された曲。プログラムが配信リストとの照合で自動付与するのでAI判断では付けない）,Main Stream / Hip Hop / R & B / Reggaeton / Afrobeats など全ジャンル
 #Soul,王道ソウル〜クラシックなソウルテイストのある歌モノ,R & B / Main Stream
-#South,アメリカ南部（サウス）特有の重低音・クランク／トラップ系Hip Hop,Hip Hop
+#South,アメリカ南部（Atlanta・Houston・Miami・Memphis・New Orleans等）の重低音・クランク／トラップ／バウンス系Hip Hop（米国4大エリアの1つ）,Hip Hop
 #UK,イギリス（UK）シーン発のグライム／アフロスウィング／UKラップ系,Hip Hop / Afrobeats
 #UKGarage,跳ねるような2ステップ・シャッフルビートが特徴のUK発ダンスサウンド,House / Dance
-#WestCoast,ウェストコースト（西海岸）特有のGファンク〜爽やか・バウンシーなHip Hop,Hip Hop
+#WestCoast,ウェストコースト（LA・Compton・Long Beach・Bay Area・Oakland・Seattle等）特有のGファンク〜爽やか・バウンシーなHip Hop（米国4大エリアの1つ）,Hip Hop

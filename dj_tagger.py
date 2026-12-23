@@ -122,6 +122,9 @@ def append_new_hashtags(db_rows: list[dict], new_tags: list[dict]) -> int:
         tag = (item.get("hashtag") or "").strip()
         if not tag.startswith("#") or tag.lower() in existing:
             continue
+        # Hip Hop の都市名・州名レベルの地域タグ（#Philadelphia / #Atlanta 等）は登録させない
+        if is_blocked_city_region_hashtag(tag):
+            continue
         existing.add(tag.lower())
         row = {
             "hashtag": tag,
@@ -197,7 +200,14 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - どうしても既存タグに当てはまらない特徴がある場合のみ新しい #タグ を作ってよく、その場合は `new_hashtags` 配列に `{{"hashtag": "#新タグ", "description": "どんな曲に付けるかの簡潔な日本語説明", "example_genres": "主なジャンル"}}` として必ず出力してください。
    - **Transition のグループタグ（必須）**: `genre` が `Transition` の場合は、元ジャンル（`transition_genre`）をスペースなしの `#` タグ（例: `Hip Hop` -> `#HipHop`, `Main Stream` -> `#Pop`, `R & B` -> `#R&B`, `Reggaeton` -> `#Reggaeton`, `Latin` -> `#Latin`, `House` -> `#House`, `Dancehall` -> `#Dancehall`）にして `grouping` に必ず含めてください。ただし元ジャンルが `Main Stream` のときは `#Pop` を使ってください。元ジャンルは `comment` には書かないでください。
    - **Hip Hop ジャンルの必須ルール**:
-     - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ**（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` のいずれか。これらに当てはまらない明確な地域がある場合のみ新タグ）を `grouping` に含めてください。
+     - `genre` が `Hip Hop` の場合は、アーティストの出身・拠点に基づいて **必ず地域タグを1つ** を `grouping` に含めてください。
+     - アメリカのアーティストは **4大エリア** の `#EastCoast`, `#WestCoast`, `#South`, `#Midwest` のみを使います（米国以外はカナダなら `#Canada`、英国なら `#UK`。その他の国は明確に分かる場合のみ国名タグ1つ。米国の都市名・州名タグは不可）。
+     - **都市名・州名レベルの地域タグは作らないでください**（`grouping` にも `new_hashtags` にも含めない。例: `#Philadelphia`, `#Philly`, `#Atlanta`, `#ATL`, `#Chicago`, `#Detroit`, `#Houston`, `#Miami`, `#Memphis`, `#NewOrleans`, `#NewYork`, `#NYC`, `#LA`, `#BayArea`, `#DMV`, `#Texas`, `#California` など）。`#Atlanta` は使用禁止です。
+     - 4大エリアへの割り当て例:
+       - NY / NJ / Philadelphia / Boston / DC / Baltimore / DMV / Virginia / Pennsylvania -> `#EastCoast`
+       - Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina -> `#South`
+       - Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan -> `#Midwest`
+       - LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California -> `#WestCoast`
    - **`#LatinPop` の必須ルール**:
      - `genre` の `Latin Pop` は廃止したので、ラテンポップス／スペイン語圏のポップス・歌モノ（以前 `Latin Pop` に分類していた曲）は、`genre` を既存のラテンジャンル／許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Dembow` / `Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Latin Trap` / `Spanish Rap` / `Spanish Reggae` / `Latin Afro` / `Latin House` / `Guaracha` / `Moombahton` など。**`World` は不可**）に振り分けたうえで、`grouping` に **必ず `#LatinPop`** を含めてください。
      - ただし **Salsa / Bachata / Merengue / Cumbia の楽曲には `#LatinPop` を絶対に付けないでください**。知名度の高いラテン系アーティストでも、曲調が Salsa / Bachata / Merengue / Cumbia なら `genre` を `Salsa` / `Bachata` / `Merengue` / `Cumbia` にし（例: Marc Anthony「Palabras Del Alma」-> `genre: Salsa`、`grouping` は `[PR🇵🇷]` 等の国タグ＋ `Dura` / `Romantica` などのサブジャンル）、`grouping` に `#LatinPop` を入れないでください。
@@ -826,8 +836,191 @@ def apply_house_genre_guard(genre: str, artist: str, title: str, filename: str =
 EDM_GUARD_ARTISTS = ("kanyewest", "ye")
 FATHER_STRETCH_TITLE_RE = re.compile(r"father\s*stretch\s*my\s*hands", re.IGNORECASE)
 EDM_REMIX_MARKER_RE = re.compile(r"(?:edm\s*(?:remix|edit|mix|bootleg)|dubstep|future\s*bass)", re.IGNORECASE)
-HIPHOP_REGION_TAGS = ("#eastcoast", "#westcoast", "#south", "#atlanta", "#midwest", "#canada", "#uk")
+HIPHOP_REGION_TAGS = ("#eastcoast", "#westcoast", "#south", "#midwest", "#canada", "#uk")
 MIDWEST_TAG = "#Midwest"
+# --- Hip Hop 地域タグの4大エリア化（2026-12-23〜） ---
+# 米国の Hip Hop 地域タグは #EastCoast / #WestCoast / #South / #Midwest の4大エリアに統一する。
+# 都市名・州名レベルのタグ（#Philadelphia, #Atlanta など）は4大エリアへ置き換え、
+# 新規タグ（new_hashtags）にも追加させない。
+HIPHOP_US_REGION_TAGS = ("#EastCoast", "#WestCoast", "#South", "#Midwest")
+HIPHOP_US_REGION_TAG_MAP = {
+    # 4大エリア本体
+    "eastcoast": "#EastCoast",
+    "westcoast": "#WestCoast",
+    "south": "#South",
+    "midwest": "#Midwest",
+    # EastCoast（NY / NJ / Philadelphia / Boston / DC / Baltimore / DMV / Virginia / Pennsylvania 等）
+    "newyork": "#EastCoast",
+    "newyorkcity": "#EastCoast",
+    "nyc": "#EastCoast",
+    "ny": "#EastCoast",
+    "brooklyn": "#EastCoast",
+    "queens": "#EastCoast",
+    "bronx": "#EastCoast",
+    "harlem": "#EastCoast",
+    "statenisland": "#EastCoast",
+    "longisland": "#EastCoast",
+    "newjersey": "#EastCoast",
+    "nj": "#EastCoast",
+    "philadelphia": "#EastCoast",
+    "philly": "#EastCoast",
+    "phila": "#EastCoast",
+    "boston": "#EastCoast",
+    "dc": "#EastCoast",
+    "washingtondc": "#EastCoast",
+    "dmv": "#EastCoast",
+    "baltimore": "#EastCoast",
+    "virginia": "#EastCoast",
+    "va": "#EastCoast",
+    "pennsylvania": "#EastCoast",
+    "pa": "#EastCoast",
+    "maryland": "#EastCoast",
+    "md": "#EastCoast",
+    "delaware": "#EastCoast",
+    "newengland": "#EastCoast",
+    "massachusetts": "#EastCoast",
+    "connecticut": "#EastCoast",
+    "rhodeisland": "#EastCoast",
+    # South（Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina 等）
+    "atlanta": "#South",
+    "atl": "#South",
+    "houston": "#South",
+    "miami": "#South",
+    "memphis": "#South",
+    "neworleans": "#South",
+    "texas": "#South",
+    "tx": "#South",
+    "florida": "#South",
+    "fl": "#South",
+    "georgia": "#South",
+    "ga": "#South",
+    "louisiana": "#South",
+    "northcarolina": "#South",
+    "nc": "#South",
+    "southcarolina": "#South",
+    "sc": "#South",
+    "tennessee": "#South",
+    "tn": "#South",
+    "mississippi": "#South",
+    "alabama": "#South",
+    "arkansas": "#South",
+    "kentucky": "#South",
+    "oklahoma": "#South",
+    "westvirginia": "#South",
+    "dallas": "#South",
+    "austin": "#South",
+    "sanantonio": "#South",
+    "nashville": "#South",
+    "charlotte": "#South",
+    "raleigh": "#South",
+    "orlando": "#South",
+    "tampa": "#South",
+    "jacksonville": "#South",
+    "birmingham": "#South",
+    "batonrouge": "#South",
+    "shreveport": "#South",
+    "savannah": "#South",
+    "charleston": "#South",
+    # Midwest（Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan 等）
+    "chicago": "#Midwest",
+    "chitown": "#Midwest",
+    "detroit": "#Midwest",
+    "stlouis": "#Midwest",
+    "saintlouis": "#Midwest",
+    "cleveland": "#Midwest",
+    "minneapolis": "#Midwest",
+    "ohio": "#Midwest",
+    "illinois": "#Midwest",
+    "michigan": "#Midwest",
+    "missouri": "#Midwest",
+    "wisconsin": "#Midwest",
+    "indiana": "#Midwest",
+    "iowa": "#Midwest",
+    "kansas": "#Midwest",
+    "nebraska": "#Midwest",
+    "northdakota": "#Midwest",
+    "southdakota": "#Midwest",
+    "minnesota": "#Midwest",
+    "milwaukee": "#Midwest",
+    "columbus": "#Midwest",
+    "cincinnati": "#Midwest",
+    "indianapolis": "#Midwest",
+    "kansascity": "#Midwest",
+    "omaha": "#Midwest",
+    "desmoines": "#Midwest",
+    # WestCoast（LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California 等）
+    "la": "#WestCoast",
+    "losangeles": "#WestCoast",
+    "compton": "#WestCoast",
+    "longbeach": "#WestCoast",
+    "bayarea": "#WestCoast",
+    "socal": "#WestCoast",
+    "norcal": "#WestCoast",
+    "oakland": "#WestCoast",
+    "sanfrancisco": "#WestCoast",
+    "sanfran": "#WestCoast",
+    "sf": "#WestCoast",
+    "sanjose": "#WestCoast",
+    "sacramento": "#WestCoast",
+    "sandiego": "#WestCoast",
+    "seattle": "#WestCoast",
+    "tacoma": "#WestCoast",
+    "portland": "#WestCoast",
+    "lasvegas": "#WestCoast",
+    "nevada": "#WestCoast",
+    "arizona": "#WestCoast",
+    "phoenix": "#WestCoast",
+    "california": "#WestCoast",
+    "cali": "#WestCoast",
+    "oregon": "#WestCoast",
+    "hawaii": "#WestCoast",
+    "alaska": "#WestCoast",
+}
+HIPHOP_BLOCKED_CITY_REGION_SLUGS = frozenset(
+    slug for slug in HIPHOP_US_REGION_TAG_MAP
+    if slug not in ("eastcoast", "westcoast", "south", "midwest")
+)
+
+
+def _hiphop_region_tag_slug(tag: str) -> str:
+    """地域タグ比較用のスラッグ（#・空白・記号・大文字小文字の違いを吸収）。"""
+    text = unicodedata.normalize("NFKC", (tag or "").strip().lstrip("#").strip())
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def is_blocked_city_region_hashtag(tag: str) -> bool:
+    """米国の都市名・州名レベルの Hip Hop 地域タグ（#Philadelphia / #Atlanta 等）か。"""
+    slug = _hiphop_region_tag_slug(tag)
+    return bool(slug) and slug in HIPHOP_BLOCKED_CITY_REGION_SLUGS
+
+
+def normalize_hiphop_region_tags(grouping: str) -> str:
+    """grouping の米国都市・州レベルの地域タグを4大エリア（#EastCoast / #WestCoast / #South / #Midwest）へ統一する。
+
+    - 都市・州タグは対応する4大エリアタグに置き換え、重複はまとめる
+    - 4大エリア外のタグ（#Canada / #UK / #Pop / #Drill / #SNSTrend / #Christmas / #Navidad 等）はそのまま残す
+    - タグの順序はおおむね元の順序を保つ（置き換えた位置に4大エリアタグが入る）
+    """
+    if not grouping:
+        return ""
+    parts = []
+    seen_region_slugs = set()
+    for raw in grouping.split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        slug = _hiphop_region_tag_slug(s)
+        canonical = HIPHOP_US_REGION_TAG_MAP.get(slug)
+        if canonical:
+            key = _hiphop_region_tag_slug(canonical)
+            if key in seen_region_slugs:
+                continue
+            seen_region_slugs.add(key)
+            parts.append(canonical)
+            continue
+        if s not in parts:
+            parts.append(s)
+    return ", ".join(parts)
 
 
 def is_edm_genre(value: str) -> bool:
@@ -1848,6 +2041,9 @@ def main():
                 trans_tag = normalize_latin_accents(format_transition_genre_tag(trans_genre))
                 if trans_tag:
                     merged_group = merge_comma_tags(merged_group, trans_tag)
+            # Hip Hop 地域タグの4大エリア化：都市・州タグ（#Philadelphia / #Atlanta 等）を
+            # #EastCoast / #WestCoast / #South / #Midwest に統一する
+            merged_group = normalize_hiphop_region_tags(merged_group)
             ai_comment = normalize_riddim_comment(ai_comment, new_genre)
             merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
 
@@ -1862,7 +2058,13 @@ def main():
                     new_title = norm_title
 
             if isinstance(r.get("new_hashtags"), list):
-                batch_new_tags.extend(r["new_hashtags"])
+                for new_tag in r["new_hashtags"]:
+                    if not isinstance(new_tag, dict):
+                        continue
+                    # 米国の都市・州名レベルの地域タグは hashtags_db.csv に追加しない
+                    if is_blocked_city_region_hashtag(new_tag.get("hashtag") or ""):
+                        continue
+                    batch_new_tags.append(new_tag)
 
             entry_num = len(entries) + 1
             print(f"  [{entry_num}] ✓ {fpath.name}")
@@ -1970,6 +2172,7 @@ def main():
                         e["merged_group"] = strip_latinpop_tag(e["merged_group"])
                     elif has_latinpop_tag(e["merged_group"]):
                         e["merged_group"] = ensure_latinpop_tag(e["merged_group"])
+                    e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
                     e["merged_comment"] = merge_comma_tags(e["merged_comment"], re_comment)
 
             if a_start + audio_batch_size < len(latin_trap_indices):
@@ -2021,6 +2224,10 @@ def main():
                 print(f"  [{SNSTREND_TAG}] [{idx + 1}] {meta['artist']} - {meta['title'] or meta['filename']}: ピクル配信曲（{hit.get('date', '-')}）と一致 → Group: {e['merged_group']}")
     if snstrend_added or snstrend_already:
         print(f"  → {SNSTREND_TAG}: 新たに追記 {snstrend_added}曲 / すでに付与済み {snstrend_already}曲")
+
+    # 最終確認：Hip Hop 地域タグを4大エリアに統一（後段の自動追記後も念のため）
+    for e in entries:
+        e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
 
     log_rows = []
     planned_writes = []

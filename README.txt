@@ -182,7 +182,9 @@
    - 新しいハッシュタグが生成された場合は、A〜Z 順を保ったまま `hashtags_db.csv` へ自動追記
    - GitHub 自動更新時も、Mac側で自動追加されたタグを消さずに統合（`merge_hashtags_db.py`）
    - 個別制約:
-     ・`Hip Hop` ジャンル: 必ず地域タグ（`#EastCoast`, `#WestCoast`, `#South`, `#Atlanta`, `#Midwest`, `#Canada`, `#UK` 等）を1つ付与
+     ・`Hip Hop` ジャンル（2026-12-23〜 4大エリア化）: 必ず地域タグを1つ付与。米国は4大エリアの `#EastCoast`, `#WestCoast`, `#South`, `#Midwest` のみ、米国以外は `#Canada` / `#UK`（その他の国は明確に分かる場合のみ国名タグ1つ）。`#Philadelphia` / `#Philly` / `#Atlanta` / `#Chicago` などの都市名・州名タグは `grouping` にも `new_hashtags` にも作らない
+       （割り当て例: NY / NJ / Philadelphia / Boston / DC / Baltimore / DMV / Virginia / Pennsylvania → `#EastCoast`、Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina → `#South`、Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan → `#Midwest`、LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California → `#WestCoast`）
+       （プログラム側の安全策 `normalize_hiphop_region_tags()` が AI出力・既存タグ・キャッシュ済み結果の都市・州タグを4大エリアへ置換して重複を除去。`is_blocked_city_region_hashtag()` と `append_new_hashtags()` で都市・州タグの新規追加も防止）
      ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更。`Main Stream` のときは `#Pop`）
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
@@ -313,6 +315,14 @@
    - プロンプト（Transition ジャンルの特別ルール・grouping の必須ルール・comment ルール）の例を `Main Stream` -> `#Pop` に更新し、「`#MainStream` ではなく `#Pop` を付ける」旨を明記
    - `README` の Transition ルールを更新、`tests/test_edm_and_transition_grouping.py` の期待値を `#Pop` に更新し、ユニットテスト4件追加（計259件）
    - プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-13. Hip Hop 地域タグの4大エリア化（2026-12-23〜）
+   - ユーザー要望「Auto Taggerなんだけど、#Philadelphia までは細かく書かなくていいかな。。４大エリアくらいでいいよ！」に基づき、米国 Hip Hop の地域タグを `#EastCoast` / `#WestCoast` / `#South` / `#Midwest` の4大エリアに統一
+   - プロンプトの `Hip Hop ジャンルの必須ルール` を更新：米国は4大エリアのみ（米国以外は `#Canada` / `#UK`）、`#Atlanta` を選択肢から削除し、都市名・州名レベルのタグ（`#Philadelphia`, `#Philly`, `#Atlanta`, `#Chicago`, `#Detroit`, `#Houston`, `#Miami`, `#Memphis`, `#NewOrleans`, `#NewYork`, `#NYC`, `#LA`, `#BayArea`, `#DMV`, `#Texas`, `#California` 等）を `grouping` にも `new_hashtags` にも作らないよう明記。4大エリアの割り当て例も追加
+   - プログラム側の安全策として `HIPHOP_US_REGION_TAG_MAP` / `normalize_hiphop_region_tags()` / `is_blocked_city_region_hashtag()` を追加：AI出力・元ファイルの既存タグ・キャッシュ済み結果の都市・州タグを対応する4大エリアへ置き換え、重複をまとめる（`#Philadelphia, #EastCoast, #Pop` → `#EastCoast, #Pop`。`#Canada` / `#UK` / `#Pop` / `#Drill` / `#SNSTrend` / `#Christmas` / `#Navidad` などはそのまま残す）
+   - `HIPHOP_REGION_TAGS` から `#atlanta` を削除。`hashtags_db.csv` から `#Atlanta` の行を削除し、`#EastCoast` / `#WestCoast` / `#South` / `#Midwest` の説明に統合する主要都市を追記
+   - `new_hashtags` に含まれる都市・州タグは `append_new_hashtags()` でも除外し、`hashtags_db.csv` に追加されないようにした
+   - `tests/test_hiphop_region_normalization.py` を追加。プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

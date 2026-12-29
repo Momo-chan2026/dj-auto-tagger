@@ -1246,10 +1246,11 @@ def strip_latinpop_tag(grouping: str) -> str:
     return ", ".join(parts)
 
 
-# --- ラテン6ジャンルは #Latin を最初に入れる（2026-12-29 ユーザー指定） ---
-# 最初の指定「Dembowは#Latin を最初に入れて」に続き、
-# 「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」というユーザー指定のルール。
-# genre が次の6ジャンルの曲と、Transition で元ジャンルが次の6ジャンルの曲が対象。
+# --- Transition で元ジャンルがラテン6ジャンルの曲は #Latin を最初に入れる（2026-12-29 ユーザー指定・同日訂正） ---
+# 最初の指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」に続き、
+# ユーザー訂正「Transitionジャンルの曲限定で、原曲がこの６つのラテンジャンルに入るものは、#Latin をグループ欄に入れる、ということです」
+# を受けたルール。対象は genre が Transition で、元ジャンル（trans_genre または grouping の #タグ）が
+# 次の6ジャンルのいずれかの曲だけ。通常の Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の曲には付けない。
 # AI出力・既存 grouping・キャッシュ済み結果のどれでも、後処理で #Latin を先頭に揃える。
 LATIN_TAG = "#Latin"
 LATIN_FIRST_GENRES = ("Dembow", "Reggaeton", "Salsa", "Bachata", "Merengue", "Cumbia")
@@ -1281,29 +1282,27 @@ def has_latin_first_genre_tag(grouping: str) -> bool:
 
 
 def is_latin_first_track(genre: str, trans_genre: str = "", grouping: str = "") -> bool:
-    """曲が #Latin 先頭ルールの対象か。
+    """曲が #Latin 先頭ルールの対象か（Transition ジャンルの曲限定・2026-12-29 ユーザー訂正）。
 
-    - `genre` が 6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）のいずれか
-    - `genre` が `Transition` で、元ジャンル（`trans_genre`）がそのいずれか、または grouping に
-      そのいずれかの `#` タグ（`#Dembow` 等）が付いている
+    - `genre` が `Transition` で、元ジャンル（`trans_genre`）が6ジャンル
+      （Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）のいずれか、または
+      grouping にそのいずれかの `#` タグ（`#Dembow` 等）が付いている場合だけ True
+    - 通常曲（`genre` が Dembow / Reggaeton / Salsa 等そのもの）は対象外（False）
     """
-    if is_latin_first_genre(genre):
-        return True
-    if is_transition_name(genre) and (
-        is_latin_first_genre(trans_genre) or has_latin_first_genre_tag(grouping)
-    ):
-        return True
-    return False
+    if not is_transition_name(genre):
+        return False
+    return is_latin_first_genre(trans_genre) or has_latin_first_genre_tag(grouping)
 
 
 def ensure_latin_first(grouping: str, genre: str, trans_genre: str = "") -> str:
-    """ラテン6ジャンルの曲は grouping の先頭に `#Latin` を必ず置く（Python 3.9 互換）。
+    """Transition で元ジャンルがラテン6ジャンルの曲は grouping の先頭に `#Latin` を必ず置く（Python 3.9 互換）。
 
-    - `genre` が Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia、または `genre` が
-      `Transition` で元ジャンル（`trans_genre` または grouping の `#` タグ）がそのいずれかのときだけ動く
+    - `genre` が `Transition` で、元ジャンル（`trans_genre` または grouping の `#` タグ）が
+      Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia のいずれかのときだけ動く
+    - 通常の Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の曲（Transition 以外）には触らない
     - `#Latin` が無ければ先頭に追加、すでにある（`#latin` 等の表記ゆれも含む）なら先頭へ移動して1つにまとめる
     - `#Latin` 以外のタグ（Salsa の国タグ `[COL🇨🇴]` 等）は順序を変えず `#Latin` の後ろに残し、重複は1つにまとめる
-    - 6ジャンル以外の曲には一切触らない（grouping をそのまま返す）
+    - 対象外の曲には一切触らない（grouping をそのまま返す）
     """
     if not is_latin_first_track(genre, trans_genre, grouping):
         return grouping or ""
@@ -2715,8 +2714,8 @@ def main():
             # Hip Hop 地域タグの4大エリア化：都市・州タグ（#Philadelphia / #Atlanta 等）を
             # #EastCoast / #WestCoast / #South / #Midwest に統一する
             merged_group = normalize_hiphop_region_tags(merged_group)
-            # ラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）は
-            # #Latin を先頭に付ける（Transition の元ジャンルがそのいずれかの曲も含む。2026-12-29 ユーザー指定）
+            # Transition で元ジャンルがラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）の曲は
+            # #Latin を先頭に付ける（2026-12-29 ユーザー指定・同日「Transition限定」に訂正）
             merged_group = ensure_latin_first(merged_group, new_genre, trans_genre)
             ai_comment = normalize_riddim_comment(ai_comment, new_genre)
             merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
@@ -2908,7 +2907,7 @@ def main():
         print(f"  → {SNSTREND_TAG}: 新たに追記 {snstrend_added}曲 / すでに付与済み {snstrend_already}曲")
 
     # 最終確認：Hip Hop 地域タグを4大エリアに統一（後段の自動追記後も念のため）
-    # ラテン6ジャンルの曲は #Latin を先頭に置く（実音再確認・#SNSTrend 追記のあとも先頭を保つ）
+    # Transition で元ジャンルがラテン6ジャンルの曲は #Latin を先頭に置く（実音再確認・#SNSTrend 追記のあとも先頭を保つ）
     for e in entries:
         e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
         e["merged_group"] = ensure_latin_first(

@@ -201,7 +201,7 @@
        （割り当て例: NY / NJ / Philadelphia / Boston / DC / Baltimore / DMV / Virginia / Pennsylvania → `#EastCoast`、Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina → `#South`、Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan → `#Midwest`、LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California → `#WestCoast`）
        （プログラム側の安全策 `normalize_hiphop_region_tags()` が AI出力・既存タグ・キャッシュ済み結果の都市・州タグを4大エリアへ置換して重複を除去。`is_blocked_city_region_hashtag()` と `append_new_hashtags()` で都市・州タグの新規追加も防止）
      ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更。`Main Stream` のときは `#Pop`）
-     ・ラテン6ジャンル `Dembow` / `Reggaeton` / `Salsa` / `Bachata` / `Merengue` / `Cumbia`（2026-12-29〜）: グループ欄の**先頭に `#Latin`** を必ず付ける（ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」）。通常の6ジャンル曲と、`Transition` で元ジャンルがそのいずれかの曲（例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`、Reggaeton の Transition → `#Latin, #Reggaeton`）が対象。大文字小文字・空白・`#` 付き・アクセントの表記ゆれ（`reggaeton` / `reggaetón` 等）も同じ扱い。`#Latin` が無ければ先頭に追加、すでに後ろにある場合は先頭へ移動して重複を1つにまとめる（例: `#Party, #Latin` → `#Latin, #Party`、空 → `#Latin`）。Salsa の国タグやサブジャンルは `#Latin` の後ろに残す（例: `[COL🇨🇴], Romantica` → `#Latin, [COL🇨🇴], Romantica`）。`#LatinPop` / `#LatinHouse` / `#LatinTrap` は `#Latin` とみなさない。プログラム側の後処理 `ensure_latin_first()` が AI出力・既存タグ・キャッシュ済み結果のすべてに適用。6ジャンル以外の曲（`Latin House` / `Latin Trap` / `Guaracha` / `Hip Hop` / `House` 等）には影響しない
+     ・ラテン6ジャンル `Dembow` / `Reggaeton` / `Salsa` / `Bachata` / `Merengue` / `Cumbia`（2026-12-29〜・同日「Transition 限定」に訂正）: **`Transition` ジャンルの曲限定**で、元ジャンルがこの6ジャンルのいずれかのときだけ、グループ欄の**先頭に `#Latin`** を入れる（ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」→ ユーザー訂正「Transitionジャンルの曲限定で、原曲がこの６つのラテンジャンルに入るものは、#Latin をグループ欄に入れる、ということです」）。例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`、Reggaeton の Transition → `#Latin, #Reggaeton`。大文字小文字・空白・`#` 付き・アクセントの表記ゆれ（`reggaeton` / `reggaetón` 等）も同じ扱い。`#Latin` が無ければ先頭に追加、すでに後ろにある場合は先頭へ移動して重複を1つにまとめる（例: `#Party, #Latin` → `#Latin, #Party`、空 → `#Latin`）。Transition の Salsa では国タグやサブジャンルは `#Latin` の後ろに残す（例: `[COL🇨🇴], Romantica` → `#Latin, [COL🇨🇴], Romantica`）。`#LatinPop` / `#LatinHouse` / `#LatinTrap` は `#Latin` とみなさない。プログラム側の後処理 `ensure_latin_first()` が AI出力・既存タグ・キャッシュ済み結果のすべてに適用。**通常曲（`Transition` ではない `Dembow` / `Reggaeton` / `Salsa` / `Bachata` / `Merengue` / `Cumbia`）には `#Latin` を付けない・動かさない**（例: 通常の Salsa `[COL🇨🇴], Romantica` はそのまま）。6ジャンル以外の曲（`Latin House` / `Latin Trap` / `Guaracha` / `Hip Hop` / `House` 等）にも影響しない
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
@@ -366,6 +366,14 @@
    - 対象外のジャンル（`Hip Hop` / `House` / `R & B` / `EDM` / `Main Stream` / `Latin House` / `Latin Trap` / `Latin Afro` / `Guaracha` / `Moombahton` / `Chacha` / `Soca` / `World` / `Reggae` / `Dancehall` 等、および元ジャンルが `Latin` の Transition）には一切影響しない
    - プロンプトは変更していないため `prompt_rules_hash` は変わらず、解析キャッシュは無効にならない（キャッシュ済みの旧結果も即座に直る）
    - `tests/test_transition_grouping.py` に `LatinSixGenresFirstTests` を追加し、既存テストのうち Reggaeton / Salsa の旧期待値（`#Latin` なし）を新仕様に更新（17件追加・計368件、Python 3.9 構文チェック含む）
+
+7-17. `#Latin` 先頭ルールを Transition 限定に訂正（2026-12-29〜）
+   - ユーザー訂正「あとこれ、ちょっと違います。Transitionジャンルの曲限定で、原曲がこの６つのラテンジャンルに入るものは、#Latin をグループ欄に入れる、ということです」を受けて、7-15 / 7-16 のルールを修正
+   - `is_latin_first_track(genre, trans_genre="", grouping="")` は `genre` が `Transition` のときだけ判定するように変更（`Transition` で、元ジャンル `trans_genre` または grouping の `#Dembow` / `#Reggaeton` / `#Salsa` / `#Bachata` / `#Merengue` / `#Cumbia` タグが6ジャンルのいずれかなら対象）。`ensure_latin_first()` も同じ判定を使う
+   - 通常曲（`genre` が `Dembow` / `Reggaeton` / `Salsa` / `Bachata` / `Merengue` / `Cumbia` そのもの）は `#Latin` を先頭に追加・移動しない（通常の Salsa の国タグ補正は従来どおり `[COL🇨🇴], Romantica` のままで `#Latin` は付かない）
+   - `Transition` で元ジャンルが6ジャンルの曲（例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`、`#Latin, #Reggaeton`）は従来どおり `#Latin` が先頭
+   - プロンプトは未変更のため `prompt_rules_hash` は変わらず、解析キャッシュは無効にならない
+   - `tests/test_transition_grouping.py`（`DembowLatinFirstTests` / `LatinSixGenresFirstTests`）・`tests/test_salsa_country_override.py`・`tests/test_dj_tagger.py` の期待値を通常曲用に更新（計365件、Python 3.9 構文チェック含む）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

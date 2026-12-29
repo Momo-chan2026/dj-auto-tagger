@@ -17,9 +17,11 @@ grouping に何も入らなかった。infer_transition_genre() で優先順に�
   5. 既存 grouping のタグ（#EastCoast 等）
   6. アーティスト名のヒント（Drake -> Hip Hop 等）
 
-あわせて、2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」の
-ルール（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の6ジャンルと、Transition で元ジャンルがそのいずれかの曲は
-grouping の先頭に #Latin を置く）も DembowLatinFirstTests / LatinSixGenresFirstTests でテストする。
+あわせて、2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」→
+同日ユーザー訂正「Transitionジャンルの曲限定で、原曲がこの６つのラテンジャンルに入るものは、#Latin をグループ欄に入れる、ということです」の
+ルール（Transition で元ジャンルが Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の曲だけ grouping の先頭に #Latin を置き、
+通常の Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の曲には付けない）も
+DembowLatinFirstTests / LatinSixGenresFirstTests でテストする。
 
 実行方法（dj-auto-tagger フォルダで）:
     python3 -m unittest discover -s tests -v
@@ -562,34 +564,35 @@ class DembowLatinFirstTests(unittest.TestCase):
     """Dembow は #Latin を最初に入れる（2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」）のテスト。"""
 
     # --- ensure_latin_first_for_dembow() 単体 ---
-    def test_regular_dembow_empty_grouping_gets_latin(self):
-        self.assertEqual(dj.ensure_latin_first_for_dembow("", "Dembow"), "#Latin")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("   ", "Dembow"), "#Latin")
-        self.assertEqual(dj.ensure_latin_first_for_dembow(None, "Dembow"), "#Latin")
-
-    def test_regular_dembow_moves_existing_latin_to_front_without_duplicating(self):
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Party, #Latin", "Dembow"), "#Latin, #Party")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Party, #latin", "Dembow"), "#Latin, #Party")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin", "Dembow"), "#Latin")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin, #Dembow", "Dembow"), "#Latin, #Dembow")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin, #Dembow, #Latin", "Dembow"), "#Latin, #Dembow")
-
-    def test_regular_dembow_prepends_latin_to_existing_tags(self):
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club", "Dembow"), "#Latin, #Club")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club, #Party", "Dembow"), "#Latin, #Club, #Party")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club, #Dembow", "Dembow"), "#Latin, #Club, #Dembow")
+    # 2026-12-29 ユーザー訂正: #Latin 先頭は Transition ジャンルの曲限定（元ジャンルが6ジャンルのいずれか）。
+    # 通常の Dembow 曲（genre == "Dembow"）には #Latin を付けない・動かさない。
+    def test_regular_dembow_is_not_altered(self):
+        for genre in ("Dembow", "dembow", " DEMBOW ", "#Dembow"):
+            for grouping in (
+                "", "   ", None,
+                "#Party, #Latin", "#Party, #latin", "#Latin", "#Latin, #Dembow", "#Latin, #Dembow, #Latin",
+                "#Club", "#Club, #Party", "#Club, #Dembow", "#LatinPop, #Party", "#LatinHouse", "#LatinTrap",
+            ):
+                with self.subTest(genre=genre, grouping=grouping):
+                    self.assertEqual(
+                        dj.ensure_latin_first_for_dembow(grouping, genre),
+                        grouping or "",
+                    )
 
     def test_other_latin_prefixed_tags_are_not_treated_as_latin(self):
+        # Transition（元ジャンル Dembow）では #LatinPop / #LatinHouse / #LatinTrap は #Latin とみなさない
         self.assertEqual(
-            dj.ensure_latin_first_for_dembow("#LatinPop, #Party", "Dembow"), "#Latin, #LatinPop, #Party"
+            dj.ensure_latin_first_for_dembow("#LatinPop, #Party", "Transition", "Dembow"),
+            "#Latin, #LatinPop, #Party",
         )
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#LatinHouse", "Dembow"), "#Latin, #LatinHouse")
-        self.assertEqual(dj.ensure_latin_first_for_dembow("#LatinTrap", "Dembow"), "#Latin, #LatinTrap")
-
-    def test_dembow_case_and_spacing_variants(self):
-        for genre in ("Dembow", "dembow", " DEMBOW ", "#Dembow"):
-            with self.subTest(genre=genre):
-                self.assertEqual(dj.ensure_latin_first_for_dembow("#Club", genre), "#Latin, #Club")
+        self.assertEqual(
+            dj.ensure_latin_first_for_dembow("#LatinHouse", "Transition", "Dembow"),
+            "#Latin, #LatinHouse",
+        )
+        self.assertEqual(
+            dj.ensure_latin_first_for_dembow("#LatinTrap", "Transition", "Dembow"),
+            "#Latin, #LatinTrap",
+        )
 
     def test_transition_with_dembow_original_genre(self):
         for trans_genre in ("Dembow", "dembow", "#Dembow", "#dembow", " DEMBOW "):
@@ -651,14 +654,14 @@ class DembowLatinFirstTests(unittest.TestCase):
         with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
             return {row["Filename"]: row for row in csv.DictReader(f)}, out.getvalue()
 
-    def test_main_regular_dembow_tracks_get_latin_first(self):
-        """通常の Dembow 曲（AI出力・既存タグ・両方）で #Latin が先頭に来る。"""
+    def test_main_regular_dembow_tracks_are_not_altered(self):
+        """通常の Dembow 曲（Transition ではない）には #Latin を付けない・動かさない（2026-12-29 ユーザー訂正）。"""
         cases = {
-            "dembow_empty.mp3": ("", "", "#Latin"),
-            "dembow_latin_later.mp3": ("#Party, #Latin", "", "#Latin, #Party"),
-            "dembow_club.mp3": ("", "#Club", "#Latin, #Club"),
-            "dembow_latinpop.mp3": ("#LatinPop, #Party", "", "#Latin, #LatinPop, #Party"),
-            "dembow_existing_club_latin.mp3": ("#Club, #Latin", "#Party", "#Latin, #Club, #Party"),
+            "dembow_empty.mp3": ("", "", ""),
+            "dembow_latin_later.mp3": ("#Party, #Latin", "", "#Party, #Latin"),
+            "dembow_club.mp3": ("", "#Club", "#Club"),
+            "dembow_latinpop.mp3": ("#LatinPop, #Party", "", "#LatinPop, #Party"),
+            "dembow_existing_club_latin.mp3": ("#Club, #Latin", "#Party", "#Club, #Latin, #Party"),
         }
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "dembow_regular"
@@ -792,8 +795,9 @@ class DembowLatinFirstTests(unittest.TestCase):
                     self.assertEqual(by_name[name]["Genre"], spec[0])
                     self.assertEqual(by_name[name]["Grouping"], spec[3])
 
-    def test_main_cached_dembow_result_without_latin_is_fixed(self):
-        """旧キャッシュ（Dembow で grouping が空）でも #Latin が先頭に入る（Gemini は呼ばない）。"""
+    def test_main_cached_regular_dembow_is_not_altered(self):
+        """キャッシュ済みの通常 Dembow（#Party, #Latin）はそのまま（#Latin を先頭に移動しない、Gemini は呼ばない）。"""
+        # （2026-12-29 ユーザー訂正：#Latin 先頭は Transition で元ジャンルが6ジャンルの曲限定）
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "cached_dembow"
             folder.mkdir()
@@ -840,13 +844,15 @@ class DembowLatinFirstTests(unittest.TestCase):
             )
             self.assertIn("キャッシュから読込", out)
             self.assertEqual(by_name["cached_dembow.mp3"]["Genre"], "Dembow")
-            self.assertEqual(by_name["cached_dembow.mp3"]["Grouping"], "#Latin, #Party")
+            self.assertEqual(by_name["cached_dembow.mp3"]["Grouping"], "#Party, #Latin")
 
 
 class LatinSixGenresFirstTests(unittest.TestCase):
-    """ラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）は #Latin を最初に入れる。
+    """Transition で元ジャンルがラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）の曲は #Latin を最初に入れる。
 
-    2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」
+    2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」→
+    同日ユーザー訂正「Transitionジャンルの曲限定で、原曲がこの６つのラテンジャンルに入るものは、#Latin をグループ欄に入れる、ということです」。
+    通常の Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の曲（Transition ではない）には付けない。
     """
 
     SIX = ("Dembow", "Reggaeton", "Salsa", "Bachata", "Merengue", "Cumbia")
@@ -857,7 +863,13 @@ class LatinSixGenresFirstTests(unittest.TestCase):
         for g in self.SIX:
             with self.subTest(g=g):
                 self.assertTrue(dj.is_latin_first_genre(g))
-                self.assertTrue(dj.is_latin_first_track(g))
+                # 通常曲（genre がそのもの）は対象外。Transition で元ジャンルが6ジャンルのときだけ対象
+                self.assertFalse(dj.is_latin_first_track(g))
+                self.assertTrue(dj.is_latin_first_track("Transition", g))
+                self.assertTrue(dj.is_latin_first_track("transition", g))
+        self.assertFalse(dj.is_latin_first_track("Transition", "Hip Hop"))
+        self.assertFalse(dj.is_latin_first_track("Transition", ""))
+        self.assertFalse(dj.is_latin_first_track("Transition"))
         for other in (
             "Latin", "Latin House", "Latin Trap", "Latin Afro", "Guaracha", "Moombahton",
             "Chacha", "Soca", "World", "Hip Hop", "House", "R & B", "EDM", "Main Stream",
@@ -877,30 +889,41 @@ class LatinSixGenresFirstTests(unittest.TestCase):
                 self.assertFalse(dj.has_latin_first_genre_tag(grouping))
 
     # --- ensure_latin_first() 単体 ---
-    def test_each_six_genre_empty_grouping_gets_latin(self):
+    def test_each_six_genre_regular_tracks_are_not_altered(self):
+        """通常の6ジャンル曲（Transition ではない）は grouping を一切変えない。"""
         for genre in self.SIX:
-            for grouping in ("", "   ", None):
+            for grouping in (
+                "", "   ", None,
+                "#Party, #Latin", "#Party, #latin", "#Party, #LATIN", "#Latin", "#Latin, #Latin",
+                "#Party, #Latin, #Club, #Latin", "#Club", "#Club, #Party", "#Club, #Club, #Party",
+                "#LatinPop, #Party", "#LatinHouse, #LatinTrap", "#Party, #" + genre,
+            ):
                 with self.subTest(genre=genre, grouping=grouping):
-                    self.assertEqual(dj.ensure_latin_first(grouping, genre), "#Latin")
+                    self.assertEqual(dj.ensure_latin_first(grouping, genre), grouping or "")
 
-    def test_each_six_genre_moves_existing_latin_to_front_without_duplicating(self):
+    def test_each_six_genre_transition_moves_existing_latin_to_front_without_duplicating(self):
         for genre in self.SIX:
             with self.subTest(genre=genre):
-                self.assertEqual(dj.ensure_latin_first("#Party, #Latin", genre), "#Latin, #Party")
-                self.assertEqual(dj.ensure_latin_first("#Party, #latin", genre), "#Latin, #Party")
-                self.assertEqual(dj.ensure_latin_first("#Party, #LATIN", genre), "#Latin, #Party")
-                self.assertEqual(dj.ensure_latin_first("#Latin", genre), "#Latin")
-                self.assertEqual(dj.ensure_latin_first("#Latin, #Latin", genre), "#Latin")
+                self.assertEqual(dj.ensure_latin_first("#Party, #Latin", "Transition", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Party, #latin", "Transition", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Party, #LATIN", "Transition", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Latin", "Transition", genre), "#Latin")
+                self.assertEqual(dj.ensure_latin_first("#Latin, #Latin", "Transition", genre), "#Latin")
                 self.assertEqual(
-                    dj.ensure_latin_first("#Party, #Latin, #Club, #Latin", genre), "#Latin, #Party, #Club"
+                    dj.ensure_latin_first("#Party, #Latin, #Club, #Latin", "Transition", genre),
+                    "#Latin, #Party, #Club",
                 )
 
-    def test_each_six_genre_prepends_latin_to_existing_tags(self):
+    def test_each_six_genre_transition_prepends_latin_to_existing_tags(self):
         for genre in self.SIX:
             with self.subTest(genre=genre):
-                self.assertEqual(dj.ensure_latin_first("#Club", genre), "#Latin, #Club")
-                self.assertEqual(dj.ensure_latin_first("#Club, #Party", genre), "#Latin, #Club, #Party")
-                self.assertEqual(dj.ensure_latin_first("#Club, #Club, #Party", genre), "#Latin, #Club, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Club", "Transition", genre), "#Latin, #Club")
+                self.assertEqual(
+                    dj.ensure_latin_first("#Club, #Party", "Transition", genre), "#Latin, #Club, #Party"
+                )
+                self.assertEqual(
+                    dj.ensure_latin_first("#Club, #Club, #Party", "Transition", genre), "#Latin, #Club, #Party"
+                )
 
     def test_each_six_genre_case_spacing_and_accent_variants(self):
         variants = {
@@ -914,16 +937,20 @@ class LatinSixGenresFirstTests(unittest.TestCase):
         for genre, values in variants.items():
             for value in values:
                 with self.subTest(genre=genre, value=value):
-                    self.assertEqual(dj.ensure_latin_first("#Club", value), "#Latin, #Club")
+                    # Transition の元ジャンル表記ゆれとしては対象
+                    self.assertEqual(dj.ensure_latin_first("#Club", "Transition", value), "#Latin, #Club")
+                    # 通常曲の genre としては対象外
+                    self.assertEqual(dj.ensure_latin_first("#Club", value), "#Club")
 
     def test_other_latin_prefixed_tags_are_not_treated_as_latin(self):
         for genre in self.SIX:
             with self.subTest(genre=genre):
                 self.assertEqual(
-                    dj.ensure_latin_first("#LatinPop, #Party", genre), "#Latin, #LatinPop, #Party"
+                    dj.ensure_latin_first("#LatinPop, #Party", "Transition", genre),
+                    "#Latin, #LatinPop, #Party",
                 )
                 self.assertEqual(
-                    dj.ensure_latin_first("#LatinHouse, #LatinTrap", genre),
+                    dj.ensure_latin_first("#LatinHouse, #LatinTrap", "Transition", genre),
                     "#Latin, #LatinHouse, #LatinTrap",
                 )
 
@@ -963,28 +990,44 @@ class LatinSixGenresFirstTests(unittest.TestCase):
                 )
 
     def test_salsa_country_tag_and_latinpop_rules_stay_intact(self):
-        # Salsa の国タグは #Latin の後ろに残る
-        self.assertEqual(dj.ensure_latin_first("[COL🇨🇴], Romantica", "Salsa"), "#Latin, [COL🇨🇴], Romantica")
-        self.assertEqual(dj.ensure_latin_first("[PR🇵🇷], Dura, #Latin", "Salsa"), "#Latin, [PR🇵🇷], Dura")
-        # #LatinPop は #Latin とみなさず、除去もラテン6ジャンルの後処理とは別ルールのまま
+        # 通常の Salsa には #Latin を付けない（2026-12-29 ユーザー訂正: Transition 限定）
+        self.assertEqual(dj.ensure_latin_first("[COL🇨🇴], Romantica", "Salsa"), "[COL🇨🇴], Romantica")
+        self.assertEqual(dj.ensure_latin_first("[PR🇵🇷], Dura, #Latin", "Salsa"), "[PR🇵🇷], Dura, #Latin")
+        # Transition で元ジャンルが Salsa なら、国タグは #Latin の後ろに残る
         self.assertEqual(
-            dj.ensure_latin_first("#LatinPop, [PR🇵🇷], Dura", "Bachata"),
+            dj.ensure_latin_first("[COL🇨🇴], Romantica", "Transition", "Salsa"),
+            "#Latin, [COL🇨🇴], Romantica",
+        )
+        self.assertEqual(
+            dj.ensure_latin_first("[PR🇵🇷], Dura, #Latin", "Transition", "Salsa"),
+            "#Latin, [PR🇵🇷], Dura",
+        )
+        # #LatinPop は #Latin とみなさず、除去もラテン6ジャンルの後処理とは別ルールのまま
+        self.assertEqual(dj.strip_latinpop_tag("#LatinPop, [PR🇵🇷], Dura"), "[PR🇵🇷], Dura")
+        self.assertEqual(
+            dj.ensure_latin_first("#LatinPop, [PR🇵🇷], Dura", "Transition", "Bachata"),
             "#Latin, #LatinPop, [PR🇵🇷], Dura",
         )
-        self.assertEqual(dj.strip_latinpop_tag("#LatinPop, [PR🇵🇷], Dura"), "[PR🇵🇷], Dura")
-        # 国タグ補正（apply_salsa_country_override）のあとに呼んでも #Latin が先頭
+        # 国タグ補正（apply_salsa_country_override）のあとでも、通常 Salsa はそのまま／Transition は #Latin が先頭
         overridden = dj.apply_salsa_country_override("[PER🇵🇪], Romantica", "Orquesta Salas")
         self.assertEqual(overridden, "[COL🇨🇴], Romantica")
-        self.assertEqual(dj.ensure_latin_first(overridden, "Salsa"), "#Latin, [COL🇨🇴], Romantica")
+        self.assertEqual(dj.ensure_latin_first(overridden, "Salsa"), "[COL🇨🇴], Romantica")
+        self.assertEqual(
+            dj.ensure_latin_first(overridden, "Transition", "Salsa"), "#Latin, [COL🇨🇴], Romantica"
+        )
         inserted = dj.apply_salsa_country_override("", "Orquesta Salas")
         self.assertEqual(inserted, "[COL🇨🇴]")
-        self.assertEqual(dj.ensure_latin_first(inserted, "Salsa"), "#Latin, [COL🇨🇴]")
-        # #LatinPop 除去（strip_latinpop_tag）のあとでも #Latin が先頭
+        self.assertEqual(dj.ensure_latin_first(inserted, "Salsa"), "[COL🇨🇴]")
+        # #LatinPop 除去（strip_latinpop_tag）のあと
         stripped = dj.strip_latinpop_tag("#LatinPop, #Sensual")
-        self.assertEqual(dj.ensure_latin_first(stripped, "Bachata"), "#Latin, #Sensual")
-        # #SNSTrend が末尾に付いても #Latin が先頭のまま
+        self.assertEqual(dj.ensure_latin_first(stripped, "Bachata"), "#Sensual")
+        self.assertEqual(dj.ensure_latin_first(stripped, "Transition", "Bachata"), "#Latin, #Sensual")
+        # #SNSTrend が末尾に付いても、Transition なら #Latin が先頭のまま／通常 Bachata はそのまま
         with_trend = dj.ensure_snstrend_tag("#Sensual")
-        self.assertEqual(dj.ensure_latin_first(with_trend, "Bachata"), "#Latin, #Sensual, #SNSTrend")
+        self.assertEqual(
+            dj.ensure_latin_first(with_trend, "Transition", "Bachata"), "#Latin, #Sensual, #SNSTrend"
+        )
+        self.assertEqual(dj.ensure_latin_first(with_trend, "Bachata"), "#Sensual, #SNSTrend")
 
     def test_non_target_genres_and_transitions_are_not_altered(self):
         cases = (
@@ -1047,18 +1090,18 @@ class LatinSixGenresFirstTests(unittest.TestCase):
         with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
             return {row["Filename"]: row for row in csv.DictReader(f)}, out.getvalue()
 
-    def test_main_six_genres_get_latin_first(self):
-        """6ジャンルの通常曲が grouping の先頭に #Latin を持つ（既存タグ・国タグ・#LatinPop 除去と併用）。"""
+    def test_main_six_regular_genres_do_not_get_latin_first(self):
+        """通常の6ジャンル曲（Transition ではない）は #Latin を付けない・動かさない（国タグ補正・#LatinPop 除去は従来どおり）。"""
         # name: (genre, meta grouping, AI grouping, expected grouping)
         cases = {
-            "reggaeton_empty.mp3": ("Reggaeton", "", "", "#Latin"),
-            "reggaeton_latin_later.mp3": ("Reggaeton", "#Party, #Latin", "", "#Latin, #Party"),
-            "salsa_country.mp3": ("Salsa", "", "[COL🇨🇴], Romantica", "#Latin, [COL🇨🇴], Romantica"),
-            "salsa_latinpop_removed.mp3": ("Salsa", "#LatinPop, [PR🇵🇷]", "#LatinPop, Dura", "#Latin, [PR🇵🇷], Dura"),
-            "bachata_sensual.mp3": ("Bachata", "", "#Sensual, #LatinPop, #latin", "#Latin, #Sensual"),
-            "merengue_empty.mp3": ("Merengue", "", "", "#Latin"),
-            "cumbia_party.mp3": ("Cumbia", "#Party", "#Latin, #DancePop", "#Latin, #Party, #DancePop"),
-            "dembow_empty.mp3": ("Dembow", "", "", "#Latin"),
+            "reggaeton_empty.mp3": ("Reggaeton", "", "", ""),
+            "reggaeton_latin_later.mp3": ("Reggaeton", "#Party, #Latin", "", "#Party, #Latin"),
+            "salsa_country.mp3": ("Salsa", "", "[COL🇨🇴], Romantica", "[COL🇨🇴], Romantica"),
+            "salsa_latinpop_removed.mp3": ("Salsa", "#LatinPop, [PR🇵🇷]", "#LatinPop, Dura", "[PR🇵🇷], Dura"),
+            "bachata_sensual.mp3": ("Bachata", "", "#Sensual, #LatinPop, #latin", "#Sensual, #latin"),
+            "merengue_empty.mp3": ("Merengue", "", "", ""),
+            "cumbia_party.mp3": ("Cumbia", "#Party", "#Latin, #DancePop", "#Party, #Latin, #DancePop"),
+            "dembow_empty.mp3": ("Dembow", "", "", ""),
         }
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "six_regular"
@@ -1084,7 +1127,7 @@ class LatinSixGenresFirstTests(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertEqual(by_name[name]["Genre"], spec[0])
                     self.assertEqual(by_name[name]["Grouping"], spec[3])
-                    self.assertTrue(by_name[name]["Grouping"].startswith("#Latin"))
+                    self.assertFalse(by_name[name]["Grouping"].startswith("#Latin"), name)
                     if spec[0] in ("Salsa", "Bachata", "Merengue", "Cumbia"):
                         self.assertNotIn("#LatinPop", by_name[name]["Grouping"])
 
@@ -1198,8 +1241,8 @@ class LatinSixGenresFirstTests(unittest.TestCase):
                     self.assertEqual(by_name[name]["Genre"], spec[0])
                     self.assertEqual(by_name[name]["Grouping"], spec[3])
 
-    def test_main_salsa_artist_country_override_keeps_country_after_latin(self):
-        """Orquesta Salas の Salsa は国タグ補正と #Latin 先頭が両立する。"""
+    def test_main_salsa_artist_country_override_keeps_country_without_latin(self):
+        """Orquesta Salas の通常 Salsa は国タグ補正だけ（#Latin は付けない：Transition 限定の2026-12-29 ユーザー訂正）。"""
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "salsa_override"
             folder.mkdir()
@@ -1218,11 +1261,11 @@ class LatinSixGenresFirstTests(unittest.TestCase):
                 fake_call,
             )
             self.assertEqual(by_name[name]["Genre"], "Salsa")
-            self.assertEqual(by_name[name]["Grouping"], "#Latin, [COL🇨🇴], Romantica")
+            self.assertEqual(by_name[name]["Grouping"], "[COL🇨🇴], Romantica")
             self.assertNotIn("[PER🇵🇪]", by_name[name]["Grouping"])
 
-    def test_main_cached_reggaeton_result_without_latin_is_fixed(self):
-        """旧キャッシュ（Reggaeton で #Latin が後ろ）でも #Latin が先頭になる（Gemini は呼ばない）。"""
+    def test_main_cached_regular_reggaeton_is_not_altered(self):
+        """キャッシュ済みの通常 Reggaeton（#Party, #Latin）はそのまま（#Latin を先頭に移動しない、Gemini は呼ばない）。"""
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "cached_reggaeton"
             folder.mkdir()
@@ -1269,7 +1312,7 @@ class LatinSixGenresFirstTests(unittest.TestCase):
             )
             self.assertIn("キャッシュから読込", out)
             self.assertEqual(by_name[target.name]["Genre"], "Reggaeton")
-            self.assertEqual(by_name[target.name]["Grouping"], "#Latin, #Party")
+            self.assertEqual(by_name[target.name]["Grouping"], "#Party, #Latin")
 
 
 class ResolveGenreTransitionTests(unittest.TestCase):

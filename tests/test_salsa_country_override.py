@@ -10,7 +10,7 @@
   - プロンプトの Salsa 国タグ説明に Orquesta Salas はペルーではなくコロンビアの注意書きがある
   - AIが [PER🇵🇪], Romantica を返しても [COL🇨🇴], Romantica に直る
   - 元ファイルの grouping に [PER🇵🇪], Dura が残っていても [COL🇨🇴], Dura に直る
-    （2026-12-29〜 Salsa も #Latin が先頭に入るため、グループ欄は #Latin, [COL🇨🇴], ... になる）
+    （2026-12-29 ユーザー訂正：#Latin 先頭は Transition で元ジャンルが6ジャンルの曲限定。通常の Salsa には #Latin を付けない）
   - "Orquesta Salas & Super Dengue" / "Orquesta Salas feat. ..." など共演表記でも一致する
   - [COL🇨🇴] の重複防止・サブジャンルや #SNSTrend の保持
   - 登録外のアーティスト（実際のペルー人Salsaアーティスト等）は [PER🇵🇪] のまま
@@ -183,8 +183,8 @@ class SalsaCountryOverrideMainTests(unittest.TestCase):
 
             with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
                 by_name = {row["Filename"]: row for row in csv.DictReader(f)}
-            self.assertEqual(by_name["ai_wrong.mp3"]["Grouping"], "#Latin, [COL🇨🇴], Romantica")
-            self.assertEqual(by_name["meta_wrong.mp3"]["Grouping"], "#Latin, [COL🇨🇴], Dura")
+            self.assertEqual(by_name["ai_wrong.mp3"]["Grouping"], "[COL🇨🇴], Romantica")
+            self.assertEqual(by_name["meta_wrong.mp3"]["Grouping"], "[COL🇨🇴], Dura")
             self.assertNotIn("[PER🇵🇪]", by_name["ai_wrong.mp3"]["Grouping"])
             self.assertNotIn("[PER🇵🇪]", by_name["meta_wrong.mp3"]["Grouping"])
 
@@ -253,7 +253,7 @@ class SalsaCountryOverrideMainTests(unittest.TestCase):
             with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["Grouping"], "#Latin, [COL🇨🇴], Romantica")
+            self.assertEqual(rows[0]["Grouping"], "[COL🇨🇴], Romantica")
 
 
 if __name__ == "__main__":

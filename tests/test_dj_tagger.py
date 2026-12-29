@@ -985,19 +985,22 @@ class SalsaPriorityTests(unittest.TestCase):
                 dj.main()
 
             by_name = {name: (genre, group) for name, genre, group in written}
-            # Salsa は Salsa になり、#LatinPop は付かない
+            # Salsa は Salsa になり、#LatinPop は付かない（2026-12-29〜 ラテン6ジャンルは #Latin が先頭）
             self.assertEqual(by_name["palabras_del_alma.mp3"][0], "Salsa")
-            self.assertEqual(by_name["palabras_del_alma.mp3"][1], "[PR🇵🇷], Romantica")
+            self.assertEqual(by_name["palabras_del_alma.mp3"][1], "#Latin, [PR🇵🇷], Romantica")
             # 既存グループ欄に残っていた #LatinPop も除去される
             self.assertEqual(by_name["salsa_existing_latinpop.mp3"][0], "Salsa")
-            self.assertEqual(by_name["salsa_existing_latinpop.mp3"][1], "[PR🇵🇷], Dura")
+            self.assertEqual(by_name["salsa_existing_latinpop.mp3"][1], "#Latin, [PR🇵🇷], Dura")
             # AIが付けた #LatinPop は除去され、他のタグは残る
             self.assertEqual(by_name["bachata_latinpop.mp3"][0], "Bachata")
-            self.assertEqual(by_name["bachata_latinpop.mp3"][1], "#Sensual")
+            self.assertEqual(by_name["bachata_latinpop.mp3"][1], "#Latin, #Sensual")
             self.assertEqual(by_name["merengue_latinpop.mp3"][0], "Merengue")
-            self.assertEqual(by_name["merengue_latinpop.mp3"][1], "")
+            self.assertEqual(by_name["merengue_latinpop.mp3"][1], "#Latin")
             self.assertEqual(by_name["cumbia_latinpop.mp3"][0], "Cumbia")
-            self.assertEqual(by_name["cumbia_latinpop.mp3"][1], "#DancePop")
+            self.assertEqual(by_name["cumbia_latinpop.mp3"][1], "#Latin, #DancePop")
+            # 6ジャンル以外（純粋なラテンポップ）は #Latin を先頭に入れない
+            self.assertEqual(by_name["pure_latin_pop.mp3"][0], "Main Stream")
+            self.assertEqual(by_name["pure_latin_pop.mp3"][1], "#LatinPop, #Pop")
             # どれも #LatinPop が付かない
             for n in ("palabras_del_alma.mp3", "salsa_existing_latinpop.mp3", "bachata_latinpop.mp3",
                       "merengue_latinpop.mp3", "cumbia_latinpop.mp3"):

@@ -17,9 +17,9 @@ grouping に何も入らなかった。infer_transition_genre() で優先順に�
   5. 既存 grouping のタグ（#EastCoast 等）
   6. アーティスト名のヒント（Drake -> Hip Hop 等）
 
-あわせて、2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」のルール
-（通常の Dembow 曲と、Transition で元ジャンルが Dembow の曲は grouping の先頭に #Latin を置く）も
-DembowLatinFirstTests でテストする。
+あわせて、2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」の
+ルール（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia の6ジャンルと、Transition で元ジャンルがそのいずれかの曲は
+grouping の先頭に #Latin を置く）も DembowLatinFirstTests / LatinSixGenresFirstTests でテストする。
 
 実行方法（dj-auto-tagger フォルダで）:
     python3 -m unittest discover -s tests -v
@@ -466,7 +466,7 @@ class TransitionGroupingMainTests(unittest.TestCase):
                         for it in items]
 
             by_name, out = self._run_main(folder, cache_path, overrides, fake_call_gemini)
-            self.assertEqual(by_name["t_meta_reggaeton.mp3"]["Grouping"], "#Reggaeton")
+            self.assertEqual(by_name["t_meta_reggaeton.mp3"]["Grouping"], "#Latin, #Reggaeton")
             self.assertEqual(by_name["t_comment_hiphop.mp3"]["Grouping"], "#HipHop")
             self.assertEqual(by_name["t_ai_dembow.mp3"]["Grouping"], "#Latin, #Dembow")
             self.assertEqual(by_name["t_meta_pop_old_mainstream.mp3"]["Grouping"], "#Pop")
@@ -611,12 +611,9 @@ class DembowLatinFirstTests(unittest.TestCase):
 
     def test_non_dembow_tracks_are_not_altered(self):
         cases = (
-            ("#Club", "Reggaeton", ""),
-            ("#Party, #Latin", "Reggaeton", ""),
             ("#EastCoast", "Hip Hop", ""),
             ("", "House", ""),
             ("#Pop", "Main Stream", ""),
-            ("#Reggaeton", "Transition", "Reggaeton"),
             ("#HipHop", "Transition", "Hip Hop"),
             ("#Pop", "Transition", "Main Stream"),
             ("#Party, #Latin", "Transition", "Latin"),
@@ -749,15 +746,24 @@ class DembowLatinFirstTests(unittest.TestCase):
                     self.assertNotIn("#Transition", by_name[name]["Grouping"])
 
     def test_main_non_dembow_tracks_are_not_altered(self):
-        """Dembow 以外（Reggaeton / Hip Hop / House / Transition の各元ジャンル）には #Latin を足したり動かしたりしない。"""
+        """Dembow 以外の対象外ジャンル（Hip Hop / House / Main Stream / Latin House 等）には #Latin を足したり動かしたりしない。"""
         specs = {
-            "reggaeton_party_latin.mp3": ("Reggaeton", "#Party, #Latin", "", "#Party, #Latin"),
             "hiphop_eastcoast.mp3": ("Hip Hop", "#EastCoast", "", "#EastCoast"),
             "house_empty.mp3": ("House", "", "", ""),
-            "transition_reggaeton.mp3": ("Transition", "#Party", "Reggaeton", "#Party, #Reggaeton"),
             "transition_mainstream.mp3": ("Transition", "", "Main Stream", "#Pop"),
             "transition_latin.mp3": ("Transition", "#Party", "Latin", "#Party, #Latin"),
             "transition_hiphop.mp3": ("Transition", "#EastCoast", "Hip Hop", "#EastCoast, #HipHop"),
+            "latinhouse_party.mp3": ("Latin House", "#Party, #Latin", "", "#Party, #Latin"),
+            "latintrap_party_latin.mp3": ("Latin Trap", "#Party, #Latin", "", "#Party, #Latin"),
+            "guaracha_party.mp3": ("Guaracha", "#Party", "", "#Party"),
+            "moombahton_empty.mp3": ("Moombahton", "", "", ""),
+            "chacha_party_latin.mp3": ("Chacha", "#Party, #Latin", "", "#Party, #Latin"),
+            "world_empty.mp3": ("World", "", "", ""),
+            "latin_afro_party.mp3": ("Latin Afro", "#Party", "", "#Party"),
+            "soca_party.mp3": ("Soca", "#Party", "", "#Party"),
+            "spanish_reggae_party.mp3": ("Spanish Reggae", "#Party", "", "#Party"),
+            "dancehall_empty.mp3": ("Dancehall", "", "", ""),
+            "reggae_party.mp3": ("Reggae", "#Party", "", "#Party"),
         }
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "non_dembow"
@@ -835,6 +841,435 @@ class DembowLatinFirstTests(unittest.TestCase):
             self.assertIn("キャッシュから読込", out)
             self.assertEqual(by_name["cached_dembow.mp3"]["Genre"], "Dembow")
             self.assertEqual(by_name["cached_dembow.mp3"]["Grouping"], "#Latin, #Party")
+
+
+class LatinSixGenresFirstTests(unittest.TestCase):
+    """ラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）は #Latin を最初に入れる。
+
+    2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」→「Reggaeton salsa bachata merengue cumbia も同じ仕様にしてね」
+    """
+
+    SIX = ("Dembow", "Reggaeton", "Salsa", "Bachata", "Merengue", "Cumbia")
+
+    # --- 定数・判定ヘルパー ---
+    def test_six_genres_constant_and_matching(self):
+        self.assertEqual(set(dj.LATIN_FIRST_GENRES), set(self.SIX))
+        for g in self.SIX:
+            with self.subTest(g=g):
+                self.assertTrue(dj.is_latin_first_genre(g))
+                self.assertTrue(dj.is_latin_first_track(g))
+        for other in (
+            "Latin", "Latin House", "Latin Trap", "Latin Afro", "Guaracha", "Moombahton",
+            "Chacha", "Soca", "World", "Hip Hop", "House", "R & B", "EDM", "Main Stream",
+            "Reggae", "Dancehall", "Spanish Reggae", "Afrobeats", "Transition", "", None,
+            "Dembowish", "Dembow Remix", "Salsa Remix", "Cumbia House", "Reggaetonish",
+        ):
+            with self.subTest(other=other):
+                self.assertFalse(dj.is_latin_first_genre(other))
+
+    def test_has_latin_first_genre_tag(self):
+        for genre in self.SIX:
+            with self.subTest(genre=genre):
+                self.assertTrue(dj.has_latin_first_genre_tag("#Party, #" + genre))
+                self.assertTrue(dj.has_latin_first_genre_tag("#" + genre.lower()))
+        for grouping in ("#Latin", "#LatinPop", "#LatinHouse", "#LatinTrap", "#Party", "", None):
+            with self.subTest(grouping=grouping):
+                self.assertFalse(dj.has_latin_first_genre_tag(grouping))
+
+    # --- ensure_latin_first() 単体 ---
+    def test_each_six_genre_empty_grouping_gets_latin(self):
+        for genre in self.SIX:
+            for grouping in ("", "   ", None):
+                with self.subTest(genre=genre, grouping=grouping):
+                    self.assertEqual(dj.ensure_latin_first(grouping, genre), "#Latin")
+
+    def test_each_six_genre_moves_existing_latin_to_front_without_duplicating(self):
+        for genre in self.SIX:
+            with self.subTest(genre=genre):
+                self.assertEqual(dj.ensure_latin_first("#Party, #Latin", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Party, #latin", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Party, #LATIN", genre), "#Latin, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Latin", genre), "#Latin")
+                self.assertEqual(dj.ensure_latin_first("#Latin, #Latin", genre), "#Latin")
+                self.assertEqual(
+                    dj.ensure_latin_first("#Party, #Latin, #Club, #Latin", genre), "#Latin, #Party, #Club"
+                )
+
+    def test_each_six_genre_prepends_latin_to_existing_tags(self):
+        for genre in self.SIX:
+            with self.subTest(genre=genre):
+                self.assertEqual(dj.ensure_latin_first("#Club", genre), "#Latin, #Club")
+                self.assertEqual(dj.ensure_latin_first("#Club, #Party", genre), "#Latin, #Club, #Party")
+                self.assertEqual(dj.ensure_latin_first("#Club, #Club, #Party", genre), "#Latin, #Club, #Party")
+
+    def test_each_six_genre_case_spacing_and_accent_variants(self):
+        variants = {
+            "Dembow": ("Dembow", "dembow", " DEMBOW ", "#Dembow", "#dembow"),
+            "Reggaeton": ("Reggaeton", "reggaeton", " REGGAETON ", "#Reggaeton", "Reggaetón", "reggaetón"),
+            "Salsa": ("Salsa", "salsa", " SALSA ", "#Salsa", "#salsa"),
+            "Bachata": ("Bachata", "bachata", " BACHATA ", "#Bachata"),
+            "Merengue": ("Merengue", "merengue", " MERENGUE ", "#Merengue"),
+            "Cumbia": ("Cumbia", "cumbia", " CUMBIA ", "#Cumbia"),
+        }
+        for genre, values in variants.items():
+            for value in values:
+                with self.subTest(genre=genre, value=value):
+                    self.assertEqual(dj.ensure_latin_first("#Club", value), "#Latin, #Club")
+
+    def test_other_latin_prefixed_tags_are_not_treated_as_latin(self):
+        for genre in self.SIX:
+            with self.subTest(genre=genre):
+                self.assertEqual(
+                    dj.ensure_latin_first("#LatinPop, #Party", genre), "#Latin, #LatinPop, #Party"
+                )
+                self.assertEqual(
+                    dj.ensure_latin_first("#LatinHouse, #LatinTrap", genre),
+                    "#Latin, #LatinHouse, #LatinTrap",
+                )
+
+    def test_transition_with_six_original_genres(self):
+        for genre in self.SIX:
+            tag = dj.format_transition_genre_tag(genre)
+            with self.subTest(genre=genre):
+                self.assertEqual(dj.ensure_latin_first("", "Transition", genre), "#Latin")
+                self.assertEqual(dj.ensure_latin_first("#Party", "Transition", genre), "#Latin, #Party")
+                self.assertEqual(
+                    dj.ensure_latin_first("#Party, " + tag, "Transition", genre),
+                    "#Latin, #Party, " + tag,
+                )
+                self.assertEqual(
+                    dj.ensure_latin_first("#Party, #Latin, " + tag, "Transition", genre),
+                    "#Latin, #Party, " + tag,
+                )
+                self.assertEqual(dj.ensure_latin_first("", "transition", genre), "#Latin")
+
+    def test_transition_trans_genre_case_and_spacing_variants(self):
+        for raw in ("Reggaeton", "reggaeton", "#Reggaeton", " REGGAETON ", "Reggaetón"):
+            with self.subTest(raw=raw):
+                self.assertEqual(dj.ensure_latin_first("#Club", "Transition", raw), "#Latin, #Club")
+        for raw in ("salsa", "#Salsa", "bachata", "merengue", "cumbia", "dembow"):
+            with self.subTest(raw=raw):
+                self.assertEqual(dj.ensure_latin_first("#Club", "Transition", raw), "#Latin, #Club")
+
+    def test_transition_existing_grouping_tag_triggers_latin_first(self):
+        for genre in self.SIX:
+            tag = "#" + genre
+            with self.subTest(genre=genre):
+                self.assertEqual(dj.ensure_latin_first("#Club, " + tag, "Transition", ""), "#Latin, #Club, " + tag)
+                self.assertEqual(dj.ensure_latin_first(tag, "Transition", ""), "#Latin, " + tag)
+                self.assertEqual(
+                    dj.ensure_latin_first("#Party, #Latin, " + tag, "Transition", ""),
+                    "#Latin, #Party, " + tag,
+                )
+
+    def test_salsa_country_tag_and_latinpop_rules_stay_intact(self):
+        # Salsa の国タグは #Latin の後ろに残る
+        self.assertEqual(dj.ensure_latin_first("[COL🇨🇴], Romantica", "Salsa"), "#Latin, [COL🇨🇴], Romantica")
+        self.assertEqual(dj.ensure_latin_first("[PR🇵🇷], Dura, #Latin", "Salsa"), "#Latin, [PR🇵🇷], Dura")
+        # #LatinPop は #Latin とみなさず、除去もラテン6ジャンルの後処理とは別ルールのまま
+        self.assertEqual(
+            dj.ensure_latin_first("#LatinPop, [PR🇵🇷], Dura", "Bachata"),
+            "#Latin, #LatinPop, [PR🇵🇷], Dura",
+        )
+        self.assertEqual(dj.strip_latinpop_tag("#LatinPop, [PR🇵🇷], Dura"), "[PR🇵🇷], Dura")
+        # 国タグ補正（apply_salsa_country_override）のあとに呼んでも #Latin が先頭
+        overridden = dj.apply_salsa_country_override("[PER🇵🇪], Romantica", "Orquesta Salas")
+        self.assertEqual(overridden, "[COL🇨🇴], Romantica")
+        self.assertEqual(dj.ensure_latin_first(overridden, "Salsa"), "#Latin, [COL🇨🇴], Romantica")
+        inserted = dj.apply_salsa_country_override("", "Orquesta Salas")
+        self.assertEqual(inserted, "[COL🇨🇴]")
+        self.assertEqual(dj.ensure_latin_first(inserted, "Salsa"), "#Latin, [COL🇨🇴]")
+        # #LatinPop 除去（strip_latinpop_tag）のあとでも #Latin が先頭
+        stripped = dj.strip_latinpop_tag("#LatinPop, #Sensual")
+        self.assertEqual(dj.ensure_latin_first(stripped, "Bachata"), "#Latin, #Sensual")
+        # #SNSTrend が末尾に付いても #Latin が先頭のまま
+        with_trend = dj.ensure_snstrend_tag("#Sensual")
+        self.assertEqual(dj.ensure_latin_first(with_trend, "Bachata"), "#Latin, #Sensual, #SNSTrend")
+
+    def test_non_target_genres_and_transitions_are_not_altered(self):
+        cases = (
+            ("#Party, #Latin", "Hip Hop", ""),
+            ("", "House", ""),
+            ("#Party, #Latin", "R & B", ""),
+            ("#Party, #Latin", "EDM", ""),
+            ("#Party, #Latin", "Main Stream", ""),
+            ("#Party, #Latin", "Latin House", ""),
+            ("#Party, #Latin", "Latin Trap", ""),
+            ("#Party, #Latin", "Latin Afro", ""),
+            ("#Party, #Latin", "Guaracha", ""),
+            ("#Party, #Latin", "Moombahton", ""),
+            ("#Party, #Latin", "Chacha", ""),
+            ("#Party, #Latin", "Soca", ""),
+            ("#Party, #Latin", "World", ""),
+            ("#Party, #Latin", "Reggae", ""),
+            ("#Party, #Latin", "Dancehall", ""),
+            ("#Party, #Latin", "Spanish Reggae", ""),
+            ("#Party, #Latin", "Afrobeats", ""),
+            ("#Party, #Latin", "Latin", ""),
+            ("#Party, #Latin", "Reggaetonish", ""),
+            ("#Party, #Latin", "Salsa Remix", ""),
+            ("#Party, #Latin", "Cumbia House", ""),
+            ("#Party", "Transition", "Hip Hop"),
+            ("#Party", "Transition", "Main Stream"),
+            ("#Party, #Latin", "Transition", "Latin"),
+            ("#Party", "Transition", "Latin House"),
+            ("#Party", "Transition", "Latin Trap"),
+            ("#Party", "Transition", "Guaracha"),
+            ("#Party", "Transition", "Moombahton"),
+            ("#HipHop", "Transition", ""),
+            ("", "Transition", ""),
+        )
+        for grouping, genre, trans_genre in cases:
+            with self.subTest(grouping=grouping, genre=genre, trans_genre=trans_genre):
+                self.assertEqual(dj.ensure_latin_first(grouping, genre, trans_genre), grouping)
+
+    # --- main() を通した結合テスト ---
+    def _run_main(self, folder, cache_path, overrides, fake_call, extra_args=None):
+        def fake_meta(path):
+            meta = fake_read_audio_meta(path)
+            ov = overrides.get(path.name, {})
+            if isinstance(ov, dict):
+                meta.update({k: v for k, v in ov.items() if k != "skip_type_check"})
+            return meta
+
+        out = io.StringIO()
+        argv = [
+            "dj_tagger.py", str(folder), "--dry-run", "--no-audio", "--no-riddim-search",
+            "--no-year-search", "--sleep", "0",
+        ] + (extra_args if extra_args is not None else ["--no-cache"])
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "TESTKEY"}), \
+                mock.patch.object(dj, "CACHE_PATH", cache_path), \
+                mock.patch.object(dj, "read_audio_meta", side_effect=fake_meta), \
+                mock.patch.object(dj, "call_gemini", side_effect=fake_call), \
+                mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(out):
+            dj.main()
+        with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
+            return {row["Filename"]: row for row in csv.DictReader(f)}, out.getvalue()
+
+    def test_main_six_genres_get_latin_first(self):
+        """6ジャンルの通常曲が grouping の先頭に #Latin を持つ（既存タグ・国タグ・#LatinPop 除去と併用）。"""
+        # name: (genre, meta grouping, AI grouping, expected grouping)
+        cases = {
+            "reggaeton_empty.mp3": ("Reggaeton", "", "", "#Latin"),
+            "reggaeton_latin_later.mp3": ("Reggaeton", "#Party, #Latin", "", "#Latin, #Party"),
+            "salsa_country.mp3": ("Salsa", "", "[COL🇨🇴], Romantica", "#Latin, [COL🇨🇴], Romantica"),
+            "salsa_latinpop_removed.mp3": ("Salsa", "#LatinPop, [PR🇵🇷]", "#LatinPop, Dura", "#Latin, [PR🇵🇷], Dura"),
+            "bachata_sensual.mp3": ("Bachata", "", "#Sensual, #LatinPop, #latin", "#Latin, #Sensual"),
+            "merengue_empty.mp3": ("Merengue", "", "", "#Latin"),
+            "cumbia_party.mp3": ("Cumbia", "#Party", "#Latin, #DancePop", "#Latin, #Party, #DancePop"),
+            "dembow_empty.mp3": ("Dembow", "", "", "#Latin"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "six_regular"
+            folder.mkdir()
+            overrides = {}
+            for i, (name, spec) in enumerate(cases.items()):
+                (folder / name).write_bytes(b"audio-" + name.encode())
+                overrides[name] = {
+                    "title": "Song %d" % i, "artist": "Some Artist", "grouping": spec[1],
+                }
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                return [
+                    make_ai_result(items_i, cases[items_i["filename"]][0],
+                                   grouping=cases[items_i["filename"]][2])
+                    for items_i in items
+                ]
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in cases.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], spec[0])
+                    self.assertEqual(by_name[name]["Grouping"], spec[3])
+                    self.assertTrue(by_name[name]["Grouping"].startswith("#Latin"))
+                    if spec[0] in ("Salsa", "Bachata", "Merengue", "Cumbia"):
+                        self.assertNotIn("#LatinPop", by_name[name]["Grouping"])
+
+    def test_main_six_genre_transitions_get_latin_first(self):
+        """Transition で元ジャンルが6ジャンルのいずれか → #Latin が先頭に来る（補完経路すべて）。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "six_transition"
+            folder.mkdir()
+            specs = {}  # name -> (meta overrides, ai transition_genre, expected grouping)
+            for i, genre in enumerate(self.SIX):
+                tag = dj.format_transition_genre_tag(genre)
+                # (1) Gemini が transition_genre を返す ＋ 既存タグに #Latin が後ろにある
+                specs["t_gemini_%d.mp3" % i] = (
+                    {"title": "Song G%d (Transition)" % i, "artist": "Some Act", "genre": "Transition",
+                     "grouping": "#Party, #Latin"},
+                    genre,
+                    "#Latin, #Party, " + tag,
+                )
+                # (2) 曲名のジャンル語から補完（transition_genre は空）
+                specs["t_title_%d.mp3" % i] = (
+                    {"title": "%s Transition" % genre, "artist": "Some Act", "genre": "Transition",
+                     "grouping": ""},
+                    "",
+                    "#Latin, " + tag,
+                )
+                # (3) 元ファイルの genre タグから補完
+                specs["t_meta_%d.mp3" % i] = (
+                    {"title": "Song M%d (Transition)" % i, "artist": "Some Act", "genre": genre,
+                     "grouping": ""},
+                    "",
+                    "#Latin, " + tag,
+                )
+                # (4) grouping にすでに元ジャンルの #タグがある（trans_genre も曲名ヒントも無し）
+                specs["t_tag_%d.mp3" % i] = (
+                    {"title": "Song T%d (Transition)" % i, "artist": "Some Act", "genre": "Transition",
+                     "grouping": "#Party, " + tag},
+                    "",
+                    "#Latin, #Party, " + tag,
+                )
+                # (5) #Latin が後ろにある Transition（元ジャンルは Gemini）
+                specs["t_latin_later_%d.mp3" % i] = (
+                    {"title": "Song L%d (Transition)" % i, "artist": "Some Act", "genre": "Transition",
+                     "grouping": "#Party, #latin"},
+                    genre,
+                    "#Latin, #Party, " + tag,
+                )
+            for name in specs:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            overrides = {name: spec[0] for name, spec in specs.items()}
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    trans = specs[it["filename"]][1]
+                    res.append(make_ai_result(it, "Transition", grouping="", comment="", transition_genre=trans))
+                return res
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in specs.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], "Transition")
+                    self.assertEqual(by_name[name]["Grouping"], spec[2])
+                    self.assertNotIn("#Transition", by_name[name]["Grouping"])
+
+    def test_main_non_target_genres_and_transitions_are_not_altered(self):
+        """6ジャンル以外（Hip Hop / House / R & B / EDM / Main Stream / Latin House 等）には触らない。"""
+        # name: (AI genre, meta grouping, ai transition_genre, expected grouping)
+        specs = {
+            "hiphop.mp3": ("Hip Hop", "#EastCoast, #Party", "", "#EastCoast, #Party"),
+            "house.mp3": ("House", "", "", ""),
+            "rnb.mp3": ("R & B", "#Party, #Latin", "", "#Party, #Latin"),
+            "edm.mp3": ("EDM", "#Party, #Latin", "", "#Party, #Latin"),
+            "mainstream.mp3": ("Main Stream", "#LatinPop, #Pop", "", "#LatinPop, #Pop"),
+            "latinhouse.mp3": ("Latin House", "#Party, #Latin", "", "#Party, #Latin"),
+            "latintrap.mp3": ("Latin Trap", "#Party, #Latin", "", "#Party, #Latin"),
+            "guaracha.mp3": ("Guaracha", "#Party", "", "#Party"),
+            "moombahton.mp3": ("Moombahton", "#Party, #Latin", "", "#Party, #Latin"),
+            "chacha.mp3": ("Chacha", "", "", ""),
+            "world.mp3": ("World", "#Party, #Latin", "", "#Party, #Latin"),
+            "t_hiphop.mp3": ("Transition", "#Party, #Latin", "Hip Hop", "#Party, #Latin, #HipHop"),
+            "t_mainstream.mp3": ("Transition", "", "Main Stream", "#Pop"),
+            "t_latin.mp3": ("Transition", "#Party", "Latin", "#Party, #Latin"),
+            "t_latinhouse.mp3": ("Transition", "#Party", "Latin House", "#Party, #LatinHouse"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "six_non_target"
+            folder.mkdir()
+            overrides = {}
+            for i, (name, spec) in enumerate(specs.items()):
+                (folder / name).write_bytes(b"audio-" + name.encode())
+                overrides[name] = {
+                    "title": "Song %d" % i, "artist": "Some Artist", "grouping": spec[1],
+                }
+                if spec[0] == "Transition":
+                    overrides[name]["genre"] = "Transition"
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    genre, _meta_group, trans, _expected = specs[it["filename"]]
+                    res.append(make_ai_result(it, genre, grouping="", comment="", transition_genre=trans))
+                return res
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in specs.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], spec[0])
+                    self.assertEqual(by_name[name]["Grouping"], spec[3])
+
+    def test_main_salsa_artist_country_override_keeps_country_after_latin(self):
+        """Orquesta Salas の Salsa は国タグ補正と #Latin 先頭が両立する。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "salsa_override"
+            folder.mkdir()
+            name = "orquesta.mp3"
+            (folder / name).write_bytes(b"audio-salsa")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                return [make_ai_result(it, "Salsa", grouping="[PER🇵🇪], Romantica")
+                        for it in items]
+
+            by_name, out = self._run_main(
+                folder, cache_path,
+                {name: {"title": "Song", "artist": "Orquesta Salas"}},
+                fake_call,
+            )
+            self.assertEqual(by_name[name]["Genre"], "Salsa")
+            self.assertEqual(by_name[name]["Grouping"], "#Latin, [COL🇨🇴], Romantica")
+            self.assertNotIn("[PER🇵🇪]", by_name[name]["Grouping"])
+
+    def test_main_cached_reggaeton_result_without_latin_is_fixed(self):
+        """旧キャッシュ（Reggaeton で #Latin が後ろ）でも #Latin が先頭になる（Gemini は呼ばない）。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "cached_reggaeton"
+            folder.mkdir()
+            target = folder / "cached_reggaeton.mp3"
+            target.write_bytes(b"audio-cached")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            db_rows = dj.load_hashtags_db()
+            artist_dict = dj.load_artist_dict()
+            sig = dj.cache_file_signature(target)
+            cache = {
+                "version": dj.CACHE_VERSION,
+                "folders": {
+                    str(folder.resolve()): {
+                        "rules": dj.cache_rules_for_run(dj.DEFAULT_MODEL, db_rows, artist_dict),
+                        "tracks": {
+                            target.name: {
+                                "size": sig["size"],
+                                "mtime": sig["mtime"],
+                                "result": {
+                                    "title": "Reggaeton Song",
+                                    "artist_en": "Some Artist",
+                                    "album_artist_en": "",
+                                    "genre": "Reggaeton",
+                                    "year": "2024",
+                                    "grouping": "#Party, #Latin",
+                                    "comment": "",
+                                    "new_hashtags": [],
+                                },
+                            }
+                        },
+                        "updated_at": "",
+                    }
+                },
+            }
+            cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+            def fail_if_called(*args, **kwargs):
+                raise AssertionError("キャッシュがあるのに Gemini が呼ばれた")
+
+            by_name, out = self._run_main(
+                folder, cache_path, {target.name: {"title": "Reggaeton Song"}},
+                fail_if_called, extra_args=[],
+            )
+            self.assertIn("キャッシュから読込", out)
+            self.assertEqual(by_name[target.name]["Genre"], "Reggaeton")
+            self.assertEqual(by_name[target.name]["Grouping"], "#Latin, #Party")
 
 
 class ResolveGenreTransitionTests(unittest.TestCase):

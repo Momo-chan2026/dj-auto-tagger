@@ -351,7 +351,7 @@ class EdmAndTransitionMainTests(unittest.TestCase):
             self.assertEqual(by_name["t_hiphop.mp3"]["Grouping"], "#HipHop")
             self.assertEqual(by_name["t_hiphop.mp3"]["Comment"], "🌱, 🍑")
             self.assertNotIn("Hip Hop", by_name["t_hiphop.mp3"]["Comment"])
-            self.assertEqual(by_name["t_reggaeton.mp3"]["Grouping"], "#Reggaeton")
+            self.assertEqual(by_name["t_reggaeton.mp3"]["Grouping"], "#Latin, #Reggaeton")
             self.assertEqual(by_name["t_reggaeton.mp3"]["Comment"], "")
             self.assertEqual(by_name["t_mainstream.mp3"]["Grouping"], "#Pop")
             self.assertEqual(by_name["t_mainstream.mp3"]["Grouping"].count("#Pop"), 1)

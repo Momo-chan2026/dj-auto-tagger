@@ -13,6 +13,7 @@ DJ Tomomy Mac Auto-Tagger
 import argparse
 import base64
 import csv
+import difflib
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ import sys
 import time
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -363,6 +365,215 @@ def normalize_valid_year(val) -> str:
     if m:
         return m.group(1)
     return ""
+
+
+# ====================================================================
+# リリース年の iTunes Search API 自動補完（2026-12-29〜）
+# ====================================================================
+# 元ファイルの年タグも Gemini の推定年も空欄の曲だけ、iTunes Search API
+# （無料・APIキー不要）で曲を検索し、releaseDate からリリース年を補完する。
+# - 曲名・アーティスト名が十分一致する候補だけを採用（カラオケ・トリビュート等は除外）
+# - ベスト盤・再発盤に引っ張られないよう、一致した候補の中で一番古い年を採用
+# - 見つからない・通信エラー等のときは "" を返し、タグ付け処理は止めない
+
+ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+ITUNES_TIMEOUT_SEC = 8
+ITUNES_COUNTRIES = ("US", "JP")  # USストアで見つからなければJPストアも確認（J-Pop等のため）
+_ITUNES_YEAR_MEMO = {}
+
+ITUNES_REJECT_ARTIST_RE = re.compile(
+    r"\b(?:karaoke|tributes?|lullab(?:y|ies)|made famous by|made popular by|in the style of|"
+    r"originally performed by|cover versions?|hits of)\b|cover band",
+    re.IGNORECASE,
+)
+ITUNES_REJECT_TITLE_RE = re.compile(
+    r"\b(?:karaoke|tribute version|originally performed by|made famous by|made popular by|"
+    r"in the style of)\b",
+    re.IGNORECASE,
+)
+_ITUNES_TITLE_NOISE_PAREN_RE = re.compile(
+    r"\s*[\(\[]([^)\]]*(?:\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bremaster(?:ed)?\b|"
+    r"\bradio edit\b|\bsingle version\b|\balbum version\b|\bexplicit\b|\bclean\b|"
+    r"\bdeluxe\b|\bmono\b|\bstereo\b|\bedit\b|\bremix\b|\bmix\b|\blive\b|\bacoustic\b|"
+    r"\bversion\b)[^)\]]*)[\)\]]",
+    re.IGNORECASE,
+)
+_ITUNES_TITLE_NOISE_DASH_RE = re.compile(
+    r"\s*[-–—]\s*(?:remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s*remaster(?:ed)?|radio edit|single version|"
+    r"album version|explicit|clean|deluxe(?:\s+edition)?|mono|stereo|live|acoustic|"
+    r"edit|remix|mix|version).*$",
+    re.IGNORECASE,
+)
+_ITUNES_TITLE_FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.*$", re.IGNORECASE)
+_ITUNES_ARTIST_FEAT_RE = re.compile(r"\s*(?:[\(\[]\s*)?\b(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
+_ITUNES_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:[\(\[]\s*)?(?:\bfeat(?:uring)?\b\.?|\bft\b\.?|&|,|/|×|\bx\b|\band\b|\bwith\b)\s*[\)\]]?\s*",
+    re.IGNORECASE,
+)
+
+
+def _normalize_itunes_match_text(value: str) -> str:
+    """曲名・アーティスト名の一致判定用に、大小文字・アクセント・記号の違いを吸収する。"""
+    s = unicodedata.normalize("NFKC", value or "").casefold()
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"[^\w]+", " ", s, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _clean_title_for_itunes_match(title: str) -> str:
+    """比較用に、曲名から Remaster / Radio Edit / feat. 等の付加情報を除いて正規化する。"""
+    s = unicodedata.normalize("NFKC", title or "").strip()
+    if not s:
+        return ""
+    s = _ITUNES_TITLE_NOISE_PAREN_RE.sub("", s)
+    s = _ITUNES_TITLE_NOISE_DASH_RE.sub("", s)
+    s = _ITUNES_TITLE_FEAT_TAIL_RE.sub("", s)
+    return _normalize_itunes_match_text(s)
+
+
+def _itunes_artist_variants(artist: str) -> list:
+    """比較用のアーティスト表記（全体・feat.と共演者を分けた各組・先頭の The を除いた形）を返す。"""
+    base = unicodedata.normalize("NFKC", artist or "").strip()
+    if not base:
+        return []
+    raw = [base]
+    pieces = [p.strip() for p in _ITUNES_ARTIST_SPLIT_RE.split(base) if p.strip()]
+    if len(pieces) > 1:
+        raw.extend(pieces)
+    out = []
+    for v in raw:
+        n = _normalize_itunes_match_text(v)
+        if not n:
+            continue
+        if n not in out:
+            out.append(n)
+        if n.startswith("the ") and len(n) > 4:
+            trimmed = n[4:].strip()
+            if trimmed and trimmed not in out:
+                out.append(trimmed)
+    return out
+
+
+def _itunes_title_matches(input_norm: str, cand_norm: str) -> bool:
+    if not input_norm or not cand_norm:
+        return False
+    if input_norm == cand_norm:
+        return True
+    ratio = difflib.SequenceMatcher(None, input_norm, cand_norm).ratio()
+    if ratio >= 0.88:
+        return True
+    # 語単位で丸ごと含まれる場合だけ許す（"Song" が "Songbird" に当たらないように）
+    shorter, longer = (input_norm, cand_norm) if len(input_norm) <= len(cand_norm) else (cand_norm, input_norm)
+    if len(shorter) >= 6 and (" %s " % shorter) in (" %s " % longer):
+        return True
+    return False
+
+
+def _itunes_artist_matches(input_variants: list, cand_artist: str) -> bool:
+    cand_variants = _itunes_artist_variants(cand_artist)
+    if not cand_variants:
+        return False
+    for iv in input_variants:
+        iv_compact = iv.replace(" ", "")
+        for cv in cand_variants:
+            if iv == cv or iv_compact == cv.replace(" ", ""):
+                return True
+            if len(iv) >= 4 and len(cv) >= 4:
+                if difflib.SequenceMatcher(None, iv, cv).ratio() >= 0.92:
+                    return True
+    return False
+
+
+def _find_itunes_year_in_results(artist: str, title: str, results: list) -> str:
+    """iTunes検索結果から、曲名・アーティスト名が一致する候補の一番古いリリース年を返す。"""
+    if not isinstance(results, list) or not results:
+        return ""
+    title_norm = _clean_title_for_itunes_match(title)
+    artist_variants = _itunes_artist_variants(artist)
+    if not title_norm or not artist_variants:
+        return ""
+    years = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        cand_artist = str(item.get("artistName") or "").strip()
+        cand_track = str(item.get("trackName") or "").strip()
+        if not cand_artist or not cand_track:
+            continue
+        if ITUNES_REJECT_ARTIST_RE.search(cand_artist) or ITUNES_REJECT_TITLE_RE.search(cand_track):
+            continue
+        if not _itunes_title_matches(title_norm, _clean_title_for_itunes_match(cand_track)):
+            continue
+        if not _itunes_artist_matches(artist_variants, cand_artist):
+            continue
+        year = normalize_valid_year(item.get("releaseDate") or "")
+        if year:
+            years.append(year)
+    return min(years) if years else ""
+
+
+def _fetch_itunes_songs(artist: str, title: str, country: str, timeout: float):
+    """iTunes Search API で曲を検索する。通信・解析エラー時は None、0件なら [] を返す。"""
+    params = urllib.parse.urlencode({
+        "term": ("%s %s" % (artist, title)).strip(),
+        "entity": "song",
+        "limit": "10",
+        "country": country,
+    })
+    req = urllib.request.Request(
+        ITUNES_SEARCH_URL + "?" + params,
+        headers={"User-Agent": "dj-auto-tagger (year lookup)", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+    except (urllib.error.HTTPError, urllib.error.URLError, socket.timeout, TimeoutError, OSError, ValueError):
+        return None
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="replace")
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    results = data.get("results")
+    return results if isinstance(results, list) else []
+
+
+def clear_itunes_year_cache():
+    """同じ実行中に同じ曲を何度も検索しないためのメモを空にする（テスト用）。"""
+    _ITUNES_YEAR_MEMO.clear()
+
+
+def lookup_itunes_release_year(artist: str, title: str, timeout: float = ITUNES_TIMEOUT_SEC) -> str:
+    """iTunes Search API で曲を検索し、一致した候補の一番古いリリース年（4桁）を返す。
+
+    見つからない・通信エラー・タイムアウト等のときは "" を返す（例外は投げない）。
+    同じ (artist, title) は実行中1回だけ検索する。
+    """
+    artist = unicodedata.normalize("NFKC", artist or "").strip()
+    title = unicodedata.normalize("NFKC", title or "").strip()
+    if not artist or not title:
+        return ""
+    memo_key = (artist.casefold(), title.casefold())
+    if memo_key in _ITUNES_YEAR_MEMO:
+        return _ITUNES_YEAR_MEMO[memo_key]
+    found = ""
+    try:
+        search_artist = _ITUNES_ARTIST_FEAT_RE.sub("", artist).strip() or artist
+        for country in ITUNES_COUNTRIES:
+            results = _fetch_itunes_songs(search_artist, title, country, timeout)
+            if results is None:
+                break
+            found = _find_itunes_year_in_results(artist, title, results)
+            if found:
+                break
+    except Exception:
+        found = ""
+    _ITUNES_YEAR_MEMO[memo_key] = found
+    return found
 
 
 def _existing_id3_year(tags) -> str:
@@ -1815,6 +2026,7 @@ def main():
     parser.add_argument("--no-cache", action="store_true", help="前回の解析キャッシュ(.dj_tagger_cache.json)を使わず、保存もしない")
     parser.add_argument("--no-audio", action="store_true", help="音声試聴によるLatin Trap再確認をスキップする")
     parser.add_argument("--no-riddim-search", action="store_true", help="Dancehall/ReggaeのRiddim名をGoogle検索で裏取りする処理をスキップする")
+    parser.add_argument("--no-year-search", action="store_true", help="元ファイルにもAIにも年が無い曲のリリース年をiTunes Search APIで補完する処理をスキップする")
     parser.add_argument("--riddim-sleep", type=float, default=1.5, help="Riddim検索の曲間待機秒数 (既定: 1.5秒)")
     parser.add_argument("--dry-run", action="store_true", help="ファイルを書き換えずCSV出力のみ行う")
     parser.add_argument("--review", action="store_true", help="先にテスト解析とCSV出力を行い、確認後にyで本番反映する")
@@ -1855,7 +2067,8 @@ def main():
     batch_size = args.batch_size
     audio_label = "ON (Latin Trapのみ30秒試聴で再確認)" if audio_enabled else "OFF (テキスト情報のみ)"
     riddim_label = "OFF (--no-riddim-search)" if args.no_riddim_search else "ON (Google検索で裏取り)"
-    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label} / Riddim検索: {riddim_label} / SNSTrend照合: {trend_label}")
+    year_label = "OFF (--no-year-search)" if args.no_year_search else "ON (iTunes Search API)"
+    print(f"対象ファイル: {len(files)}曲 ({target_dir}) / 登録済みハッシュタグ: {len(db_rows)}個 / アーティスト辞書: {len(artist_dict)}件 / 実音判定: {audio_label} / Riddim検索: {riddim_label} / 年補完: {year_label} / SNSTrend照合: {trend_label}")
     if args.dry_run:
         print("※ DRY-RUNモード（ファイルは書き換えず、結果のみ表示・CSV保存します）")
     elif args.review:
@@ -2016,6 +2229,15 @@ def main():
             ai_year = normalize_valid_year(r.get("year"))
             meta_year = normalize_valid_year(meta["year"])
             final_year = meta_year or ai_year
+            year_from_itunes = False
+            if not final_year and not args.no_year_search:
+                # 元ファイルにもAIにも年が無い曲だけ、iTunes Search API で補完する
+                lookup_artist = new_artist or meta["artist"]
+                lookup_title = meta.get("clean_title") or meta["title"]
+                itunes_year = lookup_itunes_release_year(lookup_artist, lookup_title)
+                if itunes_year:
+                    final_year = itunes_year
+                    year_from_itunes = True
 
             merged_group = normalize_latin_accents(merge_comma_tags(meta["grouping"], (r.get("grouping") or "").strip()))
             if is_latin_pop_excluded_genre(new_genre):
@@ -2074,6 +2296,8 @@ def main():
             if new_album_artist:
                 print(f"    Album Artist : {meta.get('album_artist', '')} -> {new_album_artist}")
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
+            if year_from_itunes:
+                print(f"    Year補完(iTunes): {final_year}")
             print(f"    Group  : {merged_group}")
             print(f"    Comment: {merged_comment}")
 

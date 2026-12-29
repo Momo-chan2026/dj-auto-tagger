@@ -380,7 +380,7 @@ class AlbumArtistMainPreviewTests(unittest.TestCase):
             out = io.StringIO()
             argv = [
                 "dj_tagger.py", str(folder), "--review", "--no-audio", "--no-riddim-search",
-                "--sleep", "0", "--no-cache",
+                "--no-year-search", "--sleep", "0", "--no-cache",
             ]
             with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "TESTKEY"}), \
                     mock.patch.object(dj, "CACHE_PATH", cache_path), \

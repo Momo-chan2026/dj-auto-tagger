@@ -17,6 +17,10 @@ grouping に何も入らなかった。infer_transition_genre() で優先順に�
   5. 既存 grouping のタグ（#EastCoast 等）
   6. アーティスト名のヒント（Drake -> Hip Hop 等）
 
+あわせて、2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」のルール
+（通常の Dembow 曲と、Transition で元ジャンルが Dembow の曲は grouping の先頭に #Latin を置く）も
+DembowLatinFirstTests でテストする。
+
 実行方法（dj-auto-tagger フォルダで）:
     python3 -m unittest discover -s tests -v
 """
@@ -381,7 +385,8 @@ class TransitionGroupingMainTests(unittest.TestCase):
             by_name, out = self._run_main(folder, cache_path, {DEMBOW_NAME: {"genre": "Transition"}}, fake_call_gemini)
             row = by_name[DEMBOW_NAME]
             self.assertEqual(row["Genre"], "Transition")
-            self.assertEqual(row["Grouping"], "#Dembow")
+            # Dembow は #Latin を先頭に付ける（2026-12-29 ユーザー指定）
+            self.assertEqual(row["Grouping"], "#Latin, #Dembow")
             self.assertEqual(row["Comment"], "")
             self.assertNotIn("#Transition", row["Grouping"])
             self.assertIn("Transition補完: #Dembow", out)
@@ -463,7 +468,7 @@ class TransitionGroupingMainTests(unittest.TestCase):
             by_name, out = self._run_main(folder, cache_path, overrides, fake_call_gemini)
             self.assertEqual(by_name["t_meta_reggaeton.mp3"]["Grouping"], "#Reggaeton")
             self.assertEqual(by_name["t_comment_hiphop.mp3"]["Grouping"], "#HipHop")
-            self.assertEqual(by_name["t_ai_dembow.mp3"]["Grouping"], "#Dembow")
+            self.assertEqual(by_name["t_ai_dembow.mp3"]["Grouping"], "#Latin, #Dembow")
             self.assertEqual(by_name["t_meta_pop_old_mainstream.mp3"]["Grouping"], "#Pop")
             self.assertNotIn("#MainStream", by_name["t_meta_pop_old_mainstream.mp3"]["Grouping"])
             # 手がかりが何も無い曲は空のまま（#Transition は絶対に付けない）
@@ -549,8 +554,287 @@ class TransitionGroupingMainTests(unittest.TestCase):
             )
             self.assertIn("キャッシュから読込", out)
             self.assertEqual(by_name[DEMBOW_NAME]["Genre"], "Transition")
-            self.assertEqual(by_name[DEMBOW_NAME]["Grouping"], "#Dembow")
+            self.assertEqual(by_name[DEMBOW_NAME]["Grouping"], "#Latin, #Dembow")
             self.assertIn("Transition補完: #Dembow", out)
+
+
+class DembowLatinFirstTests(unittest.TestCase):
+    """Dembow は #Latin を最初に入れる（2026-12-29 ユーザー指定「Dembowは#Latin を最初に入れて」）のテスト。"""
+
+    # --- ensure_latin_first_for_dembow() 単体 ---
+    def test_regular_dembow_empty_grouping_gets_latin(self):
+        self.assertEqual(dj.ensure_latin_first_for_dembow("", "Dembow"), "#Latin")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("   ", "Dembow"), "#Latin")
+        self.assertEqual(dj.ensure_latin_first_for_dembow(None, "Dembow"), "#Latin")
+
+    def test_regular_dembow_moves_existing_latin_to_front_without_duplicating(self):
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Party, #Latin", "Dembow"), "#Latin, #Party")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Party, #latin", "Dembow"), "#Latin, #Party")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin", "Dembow"), "#Latin")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin, #Dembow", "Dembow"), "#Latin, #Dembow")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Latin, #Dembow, #Latin", "Dembow"), "#Latin, #Dembow")
+
+    def test_regular_dembow_prepends_latin_to_existing_tags(self):
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club", "Dembow"), "#Latin, #Club")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club, #Party", "Dembow"), "#Latin, #Club, #Party")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#Club, #Dembow", "Dembow"), "#Latin, #Club, #Dembow")
+
+    def test_other_latin_prefixed_tags_are_not_treated_as_latin(self):
+        self.assertEqual(
+            dj.ensure_latin_first_for_dembow("#LatinPop, #Party", "Dembow"), "#Latin, #LatinPop, #Party"
+        )
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#LatinHouse", "Dembow"), "#Latin, #LatinHouse")
+        self.assertEqual(dj.ensure_latin_first_for_dembow("#LatinTrap", "Dembow"), "#Latin, #LatinTrap")
+
+    def test_dembow_case_and_spacing_variants(self):
+        for genre in ("Dembow", "dembow", " DEMBOW ", "#Dembow"):
+            with self.subTest(genre=genre):
+                self.assertEqual(dj.ensure_latin_first_for_dembow("#Club", genre), "#Latin, #Club")
+
+    def test_transition_with_dembow_original_genre(self):
+        for trans_genre in ("Dembow", "dembow", "#Dembow", "#dembow", " DEMBOW "):
+            with self.subTest(trans_genre=trans_genre):
+                self.assertEqual(
+                    dj.ensure_latin_first_for_dembow("#Dembow", "Transition", trans_genre),
+                    "#Latin, #Dembow",
+                )
+        self.assertEqual(
+            dj.ensure_latin_first_for_dembow("#Party, #Latin, #Dembow", "Transition", "Dembow"),
+            "#Latin, #Party, #Dembow",
+        )
+        self.assertEqual(dj.ensure_latin_first_for_dembow("", "Transition", "Dembow"), "#Latin")
+        # Transition の既存 grouping に #Dembow タグがある場合も対象
+        self.assertEqual(
+            dj.ensure_latin_first_for_dembow("#Club, #Dembow", "Transition", ""),
+            "#Latin, #Club, #Dembow",
+        )
+
+    def test_non_dembow_tracks_are_not_altered(self):
+        cases = (
+            ("#Club", "Reggaeton", ""),
+            ("#Party, #Latin", "Reggaeton", ""),
+            ("#EastCoast", "Hip Hop", ""),
+            ("", "House", ""),
+            ("#Pop", "Main Stream", ""),
+            ("#Reggaeton", "Transition", "Reggaeton"),
+            ("#HipHop", "Transition", "Hip Hop"),
+            ("#Pop", "Transition", "Main Stream"),
+            ("#Party, #Latin", "Transition", "Latin"),
+            ("#Party", "Transition", "Latin"),
+            ("", "Transition", ""),
+            ("#Party, #Latin", "Dembowish", ""),
+            ("#Party, #Latin", "Dembow Remix", ""),
+            ("#Party, #Latin", "Latin", ""),
+        )
+        for grouping, genre, trans_genre in cases:
+            with self.subTest(grouping=grouping, genre=genre, trans_genre=trans_genre):
+                self.assertEqual(dj.ensure_latin_first_for_dembow(grouping, genre, trans_genre), grouping)
+
+    # --- main() を通した結合テスト ---
+    def _run_main(self, folder, cache_path, overrides, fake_call, extra_args=None):
+        def fake_meta(path):
+            meta = fake_read_audio_meta(path)
+            ov = overrides.get(path.name, {})
+            if isinstance(ov, dict):
+                meta.update({k: v for k, v in ov.items() if k != "skip_type_check"})
+            return meta
+
+        out = io.StringIO()
+        argv = [
+            "dj_tagger.py", str(folder), "--dry-run", "--no-audio", "--no-riddim-search",
+            "--no-year-search", "--sleep", "0",
+        ] + (extra_args if extra_args is not None else ["--no-cache"])
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "TESTKEY"}), \
+                mock.patch.object(dj, "CACHE_PATH", cache_path), \
+                mock.patch.object(dj, "read_audio_meta", side_effect=fake_meta), \
+                mock.patch.object(dj, "call_gemini", side_effect=fake_call), \
+                mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(out):
+            dj.main()
+        with (folder / "tag_log.csv").open(encoding="utf-8-sig", newline="") as f:
+            return {row["Filename"]: row for row in csv.DictReader(f)}, out.getvalue()
+
+    def test_main_regular_dembow_tracks_get_latin_first(self):
+        """通常の Dembow 曲（AI出力・既存タグ・両方）で #Latin が先頭に来る。"""
+        cases = {
+            "dembow_empty.mp3": ("", "", "#Latin"),
+            "dembow_latin_later.mp3": ("#Party, #Latin", "", "#Latin, #Party"),
+            "dembow_club.mp3": ("", "#Club", "#Latin, #Club"),
+            "dembow_latinpop.mp3": ("#LatinPop, #Party", "", "#Latin, #LatinPop, #Party"),
+            "dembow_existing_club_latin.mp3": ("#Club, #Latin", "#Party", "#Latin, #Club, #Party"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "dembow_regular"
+            folder.mkdir()
+            for name in cases:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            overrides = {
+                name: {"title": name[:-4].replace("_", " "), "artist": "Some Artist", "grouping": spec[0]}
+                for name, spec in cases.items()
+            }
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                return [
+                    make_ai_result(it, "Dembow", grouping=cases[it["filename"]][1])
+                    for it in items
+                ]
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in cases.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], "Dembow")
+                    self.assertEqual(by_name[name]["Grouping"], spec[2])
+
+    def test_main_dembow_transition_exact_example_gets_latin_then_dembow(self):
+        """ユーザー例: 100-126 Dembow - Luis R Transition　Brian Matrix -> #Latin, #Dembow（AIの transition_genre が空）。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "dembow_transition_latin"
+            folder.mkdir()
+            (folder / DEMBOW_NAME).write_bytes(b"audio-dembow")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                return [make_ai_result(it, "Transition", grouping="", comment="", transition_genre="")
+                        for it in items]
+
+            by_name, out = self._run_main(folder, cache_path, {DEMBOW_NAME: {"genre": "Transition"}}, fake_call)
+            row = by_name[DEMBOW_NAME]
+            self.assertEqual(row["Genre"], "Transition")
+            self.assertEqual(row["Grouping"], "#Latin, #Dembow")
+            self.assertEqual(row["Grouping"].count("#Latin"), 1)
+            self.assertIn("Transition補完: #Dembow", out)
+
+    def test_main_dembow_transition_with_gemini_genre_and_existing_tags(self):
+        """Transition で AI が transition_genre=Dembow を返した場合・既存タグがある場合も #Latin が先頭。"""
+        # (metaのgrouping, AIのgrouping, AIのtransition_genre, 期待するGrouping)
+        cases = {
+            "t_gemini_dembow.mp3": ("", "#Club, #Latin", "Dembow", "#Latin, #Club, #Dembow"),
+            "t_title_dembow.mp3": ("#Party, #Latin", "", "", "#Latin, #Party, #Dembow"),
+            "t_dembow_latin_in_ai.mp3": ("", "#Party, #Latin", "#dembow", "#Latin, #Party, #Dembow"),
+        }
+        titles = {
+            "t_gemini_dembow.mp3": "Song A (Transition)",
+            "t_title_dembow.mp3": "100-126 Dembow - Luis R Transition",
+            "t_dembow_latin_in_ai.mp3": "Song C (Transition)",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "dembow_transition_variants"
+            folder.mkdir()
+            for name in cases:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            overrides = {
+                name: {"title": titles[name], "artist": "Brian Matrix", "genre": "Transition", "grouping": spec[0]}
+                for name, spec in cases.items()
+            }
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    _meta_group, ai_group, trans, _expected = cases[it["filename"]]
+                    res.append(make_ai_result(
+                        it, "Transition", grouping=ai_group, comment="", transition_genre=trans
+                    ))
+                return res
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in cases.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], "Transition")
+                    self.assertEqual(by_name[name]["Grouping"], spec[3])
+                    self.assertNotIn("#Transition", by_name[name]["Grouping"])
+
+    def test_main_non_dembow_tracks_are_not_altered(self):
+        """Dembow 以外（Reggaeton / Hip Hop / House / Transition の各元ジャンル）には #Latin を足したり動かしたりしない。"""
+        specs = {
+            "reggaeton_party_latin.mp3": ("Reggaeton", "#Party, #Latin", "", "#Party, #Latin"),
+            "hiphop_eastcoast.mp3": ("Hip Hop", "#EastCoast", "", "#EastCoast"),
+            "house_empty.mp3": ("House", "", "", ""),
+            "transition_reggaeton.mp3": ("Transition", "#Party", "Reggaeton", "#Party, #Reggaeton"),
+            "transition_mainstream.mp3": ("Transition", "", "Main Stream", "#Pop"),
+            "transition_latin.mp3": ("Transition", "#Party", "Latin", "#Party, #Latin"),
+            "transition_hiphop.mp3": ("Transition", "#EastCoast", "Hip Hop", "#EastCoast, #HipHop"),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "non_dembow"
+            folder.mkdir()
+            for name in specs:
+                (folder / name).write_bytes(b"audio-" + name.encode())
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+            overrides = {
+                name: {"title": "Song " + str(i), "artist": "Some Artist", "grouping": spec[1]}
+                for i, (name, spec) in enumerate(specs.items())
+            }
+
+            def fake_call(api_key, model, system_prompt, items, audio_clips=None,
+                          scheduler=None, timeout=None, deadline=None):
+                res = []
+                for it in items:
+                    genre, _meta_group, trans, _expected = specs[it["filename"]]
+                    res.append(make_ai_result(
+                        it, genre, grouping="", comment="", transition_genre=trans
+                    ))
+                return res
+
+            by_name, out = self._run_main(folder, cache_path, overrides, fake_call)
+            for name, spec in specs.items():
+                with self.subTest(name=name):
+                    self.assertEqual(by_name[name]["Genre"], spec[0])
+                    self.assertEqual(by_name[name]["Grouping"], spec[3])
+
+    def test_main_cached_dembow_result_without_latin_is_fixed(self):
+        """旧キャッシュ（Dembow で grouping が空）でも #Latin が先頭に入る（Gemini は呼ばない）。"""
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td) / "cached_dembow"
+            folder.mkdir()
+            target = folder / "cached_dembow.mp3"
+            target.write_bytes(b"audio-cached")
+            cache_path = Path(td) / ".dj_tagger_cache.json"
+
+            db_rows = dj.load_hashtags_db()
+            artist_dict = dj.load_artist_dict()
+            sig = dj.cache_file_signature(target)
+            cache = {
+                "version": dj.CACHE_VERSION,
+                "folders": {
+                    str(folder.resolve()): {
+                        "rules": dj.cache_rules_for_run(dj.DEFAULT_MODEL, db_rows, artist_dict),
+                        "tracks": {
+                            target.name: {
+                                "size": sig["size"],
+                                "mtime": sig["mtime"],
+                                "result": {
+                                    "title": "Dembow Song",
+                                    "artist_en": "Some Artist",
+                                    "album_artist_en": "",
+                                    "genre": "Dembow",
+                                    "year": "2024",
+                                    "grouping": "#Party, #Latin",
+                                    "comment": "",
+                                    "new_hashtags": [],
+                                },
+                            }
+                        },
+                        "updated_at": "",
+                    }
+                },
+            }
+            cache_path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+            def fail_if_called(*args, **kwargs):
+                raise AssertionError("キャッシュがあるのに Gemini が呼ばれた")
+
+            by_name, out = self._run_main(
+                folder, cache_path, {"cached_dembow.mp3": {"title": "Dembow Song"}},
+                fail_if_called, extra_args=[]
+            )
+            self.assertIn("キャッシュから読込", out)
+            self.assertEqual(by_name["cached_dembow.mp3"]["Genre"], "Dembow")
+            self.assertEqual(by_name["cached_dembow.mp3"]["Grouping"], "#Latin, #Party")
 
 
 class ResolveGenreTransitionTests(unittest.TestCase):

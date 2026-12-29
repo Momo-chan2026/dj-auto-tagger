@@ -201,6 +201,7 @@
        （割り当て例: NY / NJ / Philadelphia / Boston / DC / Baltimore / DMV / Virginia / Pennsylvania → `#EastCoast`、Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina → `#South`、Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan → `#Midwest`、LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California → `#WestCoast`）
        （プログラム側の安全策 `normalize_hiphop_region_tags()` が AI出力・既存タグ・キャッシュ済み結果の都市・州タグを4大エリアへ置換して重複を除去。`is_blocked_city_region_hashtag()` と `append_new_hashtags()` で都市・州タグの新規追加も防止）
      ・`Transition`: 元ジャンルをグループ欄に `#HipHop` のような `#` タグとして必ず付与（コメント欄には入れない・2026-12-22 仕様変更。`Main Stream` のときは `#Pop`）
+     ・`Dembow`（2026-12-29〜）: グループ欄の**先頭に `#Latin`** を必ず付ける（ユーザー指定「Dembowは#Latin を最初に入れて」）。通常の `Dembow` 曲と、`Transition` で元ジャンルが `Dembow` の曲（例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`）が対象。`#Latin` が無ければ先頭に追加、すでに後ろにある場合は先頭へ移動して重複を1つにまとめる（例: `#Party, #Latin` → `#Latin, #Party`、空 → `#Latin`）。プログラム側の後処理 `ensure_latin_first_for_dembow()` が AI出力・既存タグ・キャッシュ済み結果のすべてに適用。Dembow 以外の曲には影響しない
      ・`#Sensual`: `Bachata` ジャンル専用（他ジャンルには付けない）
      ・`#Nu-Funk` / `#Soul`: ブラジルのバイレファンキ（`Funki` ジャンル）には適用しない
      ・`#Christmas`: 英語のクリスマスソング（英語で歌われる洋楽のクリスマス・ホリデー曲）には必ず付与
@@ -347,6 +348,14 @@
    - `main()` で Transition のときは常に `infer_transition_genre()` を通し、補完できたときは `Transition補完: #Dembow` のようにログ表示。`Main Stream` のときは `#MainStream` を残さず `#Pop`。`#Transition` は絶対に付けない。Transition 以外の曲には影響しない
    - `resolve_genre()` は `transition` / `hip hop` のような大文字小文字・空白・ハイフン・全角ゆれも許可ジャンルとして認識するように（`Pop` 等の別名は従来どおり許可リストにないものとして扱う）
    - `tests/test_transition_grouping.py` を追加（39件・計339件）
+
+7-15. Dembow は `#Latin` を最初に入れる（2026-12-29〜）
+   - ユーザー指定「Dembowは#Latin を最初に入れて」に基づき、Dembow の曲のグループ欄の先頭に `#Latin` を必ず置くようにした
+   - 対象: `genre` が `Dembow` の曲、および `genre` が `Transition` で元ジャンル（`infer_transition_genre()` の結果、またはすでに grouping にある `#Dembow` タグ）が `Dembow` の曲。Transition の例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`
+   - `ensure_latin_first_for_dembow(grouping, genre, trans_genre="")` を追加（Python 3.9 互換・`ensure_latin_first_for_dembow` は `is_dembow_track()` / `is_dembow_genre()` / `is_latin_tag()` / `has_dembow_tag()` を使用）: `#Latin` が無ければ先頭に追加、すでに後ろにある（`#latin` などの表記ゆれも含む）なら先頭へ移動して1つにまとめる。`#Latin` 以外のタグの順序は変えず、重複はまとめる。`#LatinPop` / `#LatinHouse` / `#LatinTrap` は `#Latin` とはみなさない
+   - 例: 通常の Dembow で grouping が空 → `#Latin`、`#Party, #Latin` → `#Latin, #Party`、`#Club` → `#Latin, #Club`。Transition の元ジャンルが Reggaeton / Hip Hop / Main Stream / Latin の曲や、Dembow 以外のジャンルには一切影響しない
+   - `main()` の grouping 後処理（`normalize_hiphop_region_tags()` の直後）で呼び出し、実音再確認・`#SNSTrend` 自動追記のあとの最終確認ループでも再度適用して先頭を保つ。プロンプトは変更していないため `prompt_rules_hash` は変わらず、解析キャッシュは無効にならない（キャッシュ済みの旧結果も即座に直る）
+   - `tests/test_transition_grouping.py` に `DembowLatinFirstTests` を追加（12件・計351件）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

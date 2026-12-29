@@ -1246,6 +1246,60 @@ def strip_latinpop_tag(grouping: str) -> str:
     return ", ".join(parts)
 
 
+# --- Dembow は #Latin を最初に入れる（2026-12-29 ユーザー指定） ---
+# 「Dembowは#Latin を最初に入れて」というユーザー指定のルール。
+# genre が Dembow の曲と、Transition で元ジャンルが Dembow の曲が対象。
+# AI出力・既存 grouping・キャッシュ済み結果のどれでも、後処理で #Latin を先頭に揃える。
+LATIN_TAG = "#Latin"
+
+
+def is_latin_tag(tag: str) -> bool:
+    """`#Latin` タグか（`#latin` などの表記ゆれも含む。`#LatinPop` / `#LatinTrap` 等は別タグ）。"""
+    return _transition_compact_genre(tag) == "latin"
+
+
+def is_dembow_genre(value: str) -> bool:
+    """Dembow（大文字小文字・空白・`#` の違いを吸収）か。"""
+    return _transition_compact_genre(value) == "dembow"
+
+
+def has_dembow_tag(grouping: str) -> bool:
+    """grouping に `#Dembow` タグ（表記ゆれ含む）があるか。"""
+    return any(is_dembow_genre(t) for t in (grouping or "").split(","))
+
+
+def is_dembow_track(genre: str, trans_genre: str = "", grouping: str = "") -> bool:
+    """曲が Dembow か（`genre` が `Dembow`、または `Transition` の元ジャンルが `Dembow`）。
+
+    Transition の場合は、元ジャンル（`trans_genre`）が Dembow のとき、または grouping に `#Dembow` タグが付いているとき。
+    """
+    if is_dembow_genre(genre):
+        return True
+    if is_transition_name(genre) and (is_dembow_genre(trans_genre) or has_dembow_tag(grouping)):
+        return True
+    return False
+
+
+def ensure_latin_first_for_dembow(grouping: str, genre: str, trans_genre: str = "") -> str:
+    """Dembow の曲は grouping の先頭に `#Latin` を必ず置く（Python 3.9 互換）。
+
+    - `genre` が `Dembow`、または `genre` が `Transition` で元ジャンルが `Dembow` のときだけ動く
+    - `#Latin` が無ければ先頭に追加、すでにある（`#latin` 等の表記ゆれも含む）なら先頭へ移動して1つにまとめる
+    - `#Latin` 以外のタグは順序を変えず、重複は1つにまとめる
+    - Dembow 以外の曲には一切触らない（grouping をそのまま返す）
+    """
+    if not is_dembow_track(genre, trans_genre, grouping):
+        return grouping or ""
+    parts = [LATIN_TAG]
+    for raw in (grouping or "").split(","):
+        s = raw.strip()
+        if not s or is_latin_tag(s):
+            continue
+        if s not in parts:
+            parts.append(s)
+    return ", ".join(parts)
+
+
 # --- Salsa アーティストの国タグ補正（2026-12-22〜） ---
 # AIが国タグを誤判定しても、ここに登録したアーティストは必ず正しい国タグに上書きする。
 # キーは照合用に正規化して語単位で照合する（共演表記 "&" / "feat." などが付いても一致）。
@@ -2590,6 +2644,7 @@ def main():
             merged_group = ensure_kanye_midwest_tag(merged_group, new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
             ai_comment = (r.get("comment") or "").strip()
             transition_fill_tag = ""
+            trans_genre = ""
             if new_genre == "Transition":
                 # Transition の元ジャンルはコメントではなくグループ（Grouping）に #タグとして入れる（2026-12-22 仕様変更）
                 # Gemini が transition_genre を返さない（空・"Transition" 等）ときは、元ファイルの genre・
@@ -2618,6 +2673,8 @@ def main():
             # Hip Hop 地域タグの4大エリア化：都市・州タグ（#Philadelphia / #Atlanta 等）を
             # #EastCoast / #WestCoast / #South / #Midwest に統一する
             merged_group = normalize_hiphop_region_tags(merged_group)
+            # Dembow（Transition の元ジャンルが Dembow の曲も含む）は #Latin を先頭に付ける（2026-12-29 ユーザー指定）
+            merged_group = ensure_latin_first_for_dembow(merged_group, new_genre, trans_genre)
             ai_comment = normalize_riddim_comment(ai_comment, new_genre)
             merged_comment = normalize_latin_accents(merge_comma_tags(meta["comment"], ai_comment))
 
@@ -2662,6 +2719,7 @@ def main():
                 "new_artist": new_artist,
                 "new_album_artist": new_album_artist,
                 "new_genre": new_genre,
+                "trans_genre": trans_genre,
                 "final_year": final_year,
                 "year_to_write": final_year if not meta_year else "",
                 "merged_group": merged_group,
@@ -2751,6 +2809,9 @@ def main():
                     elif has_latinpop_tag(e["merged_group"]):
                         e["merged_group"] = ensure_latinpop_tag(e["merged_group"])
                     e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
+                    e["merged_group"] = ensure_latin_first_for_dembow(
+                        e["merged_group"], e["new_genre"], e.get("trans_genre", "")
+                    )
                     e["merged_comment"] = merge_comma_tags(e["merged_comment"], re_comment)
 
             if a_start + audio_batch_size < len(latin_trap_indices):
@@ -2804,8 +2865,12 @@ def main():
         print(f"  → {SNSTREND_TAG}: 新たに追記 {snstrend_added}曲 / すでに付与済み {snstrend_already}曲")
 
     # 最終確認：Hip Hop 地域タグを4大エリアに統一（後段の自動追記後も念のため）
+    # Dembow の曲は #Latin を先頭に置く（実音再確認・#SNSTrend 追記のあとも先頭を保つ）
     for e in entries:
         e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
+        e["merged_group"] = ensure_latin_first_for_dembow(
+            e["merged_group"], e["new_genre"], e.get("trans_genre", "")
+        )
 
     log_rows = []
     planned_writes = []

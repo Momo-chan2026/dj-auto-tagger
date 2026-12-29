@@ -14,6 +14,8 @@
   - 同じ (artist, title) は実行中1回だけ検索（メモ）
   - main(): 元ファイルの年・AIの年があれば上書きせず検索もしない／両方空のときだけ iTunes で補完
   - --no-year-search で検索を無効化できる
+  - ユーザーのスクリーンショットにあった「年が空欄だった実曲11曲」の再現（2026-12-29 強化：DJcity Intro / Dirty /
+    Acap Intro / Remix / Club Edit / Bootleg の除去、主演アーティストへのフォールバック、共演者全員一致の優先）
   - Python 3.9 の文法でパースできること
 """
 
@@ -78,6 +80,44 @@ class FakeItunes:
 
 def _item(track, artist, release):
     return {"trackName": track, "artistName": artist, "releaseDate": release}
+
+
+def _term_of(call):
+    return urllib.parse.parse_qs(urllib.parse.urlparse(call["url"]).query)["term"][0]
+
+
+def _country_of(call):
+    return urllib.parse.parse_qs(urllib.parse.urlparse(call["url"]).query)["country"][0]
+
+
+class FakeItunesByTerm:
+    """dj.urllib.request.urlopen の差し替え。検索語（term）ごとに応答を変えられる。
+
+    responses: (country, term) または term -> dict / list / Exception。
+    未指定の term は default（既定は 0 件）を返す。
+    """
+
+    def __init__(self, responses, default=None):
+        self.responses = responses
+        self.default = default if default is not None else {"resultCount": 0, "results": []}
+        self.calls = []
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        self.calls.append({"url": url, "timeout": timeout})
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        term = (qs.get("term") or [""])[0]
+        country = (qs.get("country") or ["US"])[0]
+        handler = self.responses.get((country, term))
+        if handler is None:
+            handler = self.responses.get(term)
+        if handler is None:
+            handler = self.responses.get(country, self.default)
+        if isinstance(handler, Exception):
+            raise handler
+        if isinstance(handler, dict):
+            return FakeItunesResponse(handler)
+        return FakeItunesResponse({"resultCount": len(handler), "results": handler})
 
 
 class ItunesYearLookupTests(unittest.TestCase):
@@ -443,6 +483,267 @@ class MainYearFallbackTests(unittest.TestCase):
         self.assertIn("テスト解析完了", out)
 
 
+class ItunesYearLookupScreenshotTests(unittest.TestCase):
+    """ユーザーのスクリーンショットにあった「年が空欄だった実曲11曲」の再現テスト（2026-12-29 強化）。
+
+    HTTP はモック（FakeItunesByTerm）。実際の iTunes の候補は 2026-12-29 時点の US ストアの応答をもとにしている。
+    """
+
+    def setUp(self):
+        dj.clear_itunes_year_cache()
+
+    def tearDown(self):
+        dj.clear_itunes_year_cache()
+
+    # --- 1. I Run (DJcity Intro) / HAVEN. & Kaitlin Aragon -> 2025 ---
+    def test_track01_i_run_djcity_intro(self):
+        api = FakeItunesByTerm({
+            "US": [
+                _item("I Run (Ely Oaks Remix)", "HAVEN. & Kaitlin Aragon", "2026-03-06T12:00:00Z"),
+                _item("I Run", "HAVEN. & Kaitlin Aragon", "2025-10-29T12:00:00Z"),
+                _item("I Run", "HAVEN", "2025-11-28T12:00:00Z"),
+                _item("I RUN (feat. Kaitlin Aragon) [Mozey Remix]", "HAVEN.", "2026-02-20T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("HAVEN. & Kaitlin Aragon", "I Run (DJcity Intro)")
+        self.assertEqual(year, "2025")
+        self.assertEqual(_term_of(api.calls[0]), "HAVEN. & Kaitlin Aragon I Run")
+
+    # --- 2. CHAMPION - DJ Bizzon Champion Acap Intro (Dirty) / Jumbee ft. Projexx & Jones The Ikomboy -> 2025 ---
+    def test_track02_champion_dj_bizzon_acap_intro(self):
+        api = FakeItunesByTerm({
+            "US": [_item("CHAMPION (feat. Projexx & Jones The Ikomboy)", "Jumbee", "2025-02-21T08:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Jumbee ft. Projexx & Jones The Ikomboy",
+                "CHAMPION - DJ Bizzon Champion Acap Intro (Dirty)",
+            )
+        self.assertEqual(year, "2025")
+        self.assertEqual(_term_of(api.calls[0]), "Jumbee CHAMPION")
+
+    # --- 3. Back And Forth (Dirty) / Kehlani ft. Missy Elliott -> 2026 ---
+    def test_track03_back_and_forth_dirty(self):
+        api = FakeItunesByTerm({
+            "US": [
+                _item("Back and Forth", "Cameo", "1986-09-09T12:00:00Z"),
+                _item("Back and Forth (feat. Missy Elliott)", "Kehlani", "2026-04-10T12:00:00Z"),
+                _item("Back and Forth", "Halle", "2025-02-14T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Kehlani ft. Missy Elliott", "Back And Forth (Dirty)")
+        self.assertEqual(year, "2026")
+        self.assertEqual(_term_of(api.calls[0]), "Kehlani Back And Forth")
+
+    # --- 4. Vagabundo, Borracho y Loco / Kiko Rodriguez -> 1996 ---
+    def test_track04_vagabundo_borracho_y_loco_plain_title(self):
+        api = FakeItunesByTerm({
+            "US": [_item("Vagabundo, Borracho y Loco", "Kiko Rodriguez", "1996-01-01T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Kiko Rodriguez", "Vagabundo, Borracho y Loco")
+        self.assertEqual(year, "1996")
+        self.assertEqual(_term_of(api.calls[0]), "Kiko Rodriguez Vagabundo, Borracho y Loco")
+
+    # --- 5. Las Solteras - DJ Tek One & DJ-X Remix / La Sonora Dinamita -> 2012 ---
+    def test_track05_las_solteras_remix_dash_suffix_with_hyphenated_dj_name(self):
+        api = FakeItunesByTerm({
+            "US": [
+                _item("Las Solteras", "La Sonora Dinamita", "2012-04-23T12:00:00Z"),
+                _item("Las Solteras", "La Sonora Dinamita & Flor de Toloache", "2020-10-30T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "La Sonora Dinamita", "Las Solteras - DJ Tek One & DJ-X Remix"
+            )
+        self.assertEqual(year, "2012")
+        self.assertEqual(_term_of(api.calls[0]), "La Sonora Dinamita Las Solteras")
+
+    # --- 6. Monalisa Remix - GUALTIERO Remix / Lojay, Sarz & Chris Brown -> 2022 ---
+    def test_track06_monalisa_remix_prefers_full_artist_credit(self):
+        api = FakeItunesByTerm({
+            "US": [
+                _item("Monalisa", "Lojay, Sarz & Chris Brown", "2022-05-19T12:00:00Z"),
+                _item("Monalisa", "Lojay & Sarz", "2021-06-04T12:00:00Z"),
+                _item("Monalisa (feat. DJ Babs) [Franglish & DJ Babs Remix]", "Lojay, Sarz & Franglish", "2022-07-01T12:00:00Z"),
+                _item("Monalisa 2.0 (Remix)", "Frozen Deep, Bongza Da Djy, Chris Brown, Lojay & Sarz", "2025-12-29T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Lojay, Sarz & Chris Brown", "Monalisa Remix - GUALTIERO Remix"
+            )
+        # 2021 年の Lojay & Sarz だけのオリジナルではなく、共演者3人全員が入る 2022 年のリミックス盤を採用
+        self.assertEqual(year, "2022")
+        self.assertEqual(_term_of(api.calls[0]), "Lojay, Sarz & Chris Brown Monalisa")
+
+    def test_track06_partial_credit_only_falls_back_to_earliest_year(self):
+        api = FakeItunesByTerm({
+            "US": [_item("Monalisa", "Lojay & Sarz", "2021-06-04T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Lojay, Sarz & Chris Brown", "Monalisa Remix - GUALTIERO Remix"
+            )
+        self.assertEqual(year, "2021")
+
+    # --- 7. Nobody Can Know Me Like You Do (DJcity Intro) / Mura Masa -> 2026 ---
+    def test_track07_nobody_can_know_me_like_you_do_djcity_intro(self):
+        api = FakeItunesByTerm({
+            "US": [_item("Nobody Can Know Me Like You Do", "Mura Masa", "2026-11-13T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Mura Masa", "Nobody Can Know Me Like You Do (DJcity Intro)")
+        self.assertEqual(year, "2026")
+        self.assertEqual(_term_of(api.calls[0]), "Mura Masa Nobody Can Know Me Like You Do")
+
+    # --- 8. jaana (DJcity Intro - Dirty) / Naisha -> 2026 ---
+    def test_track08_jaana_djcity_intro_dirty(self):
+        api = FakeItunesByTerm({
+            "US": [_item("jaana", "Naisha", "2026-08-07T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Naisha", "jaana (DJcity Intro - Dirty)")
+        self.assertEqual(year, "2026")
+        self.assertEqual(_term_of(api.calls[0]), "Naisha jaana")
+
+    # --- 9. DESATAAA (Dirty) / Ovy On The Drums, Myke Towers & Saiko -> 2024 ---
+    def test_track09_desataaa_dirty_falls_back_to_primary_artist_query(self):
+        api = FakeItunesByTerm({
+            ("US", "Ovy On The Drums, Myke Towers & Saiko DESATAAA"): [],
+            ("JP", "Ovy On The Drums, Myke Towers & Saiko DESATAAA"): [],
+            ("US", "Ovy On The Drums DESATAAA"): [
+                _item("DESATAAA", "Ovy On the Drums, Myke Towers & SAIKO", "2024-03-13T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Ovy On The Drums, Myke Towers & Saiko", "DESATAAA (Dirty)"
+            )
+        self.assertEqual(year, "2024")
+        self.assertEqual(
+            [_term_of(c) + "/" + _country_of(c) for c in api.calls],
+            [
+                "Ovy On The Drums, Myke Towers & Saiko DESATAAA/US",
+                "Ovy On The Drums, Myke Towers & Saiko DESATAAA/JP",
+                "Ovy On The Drums DESATAAA/US",
+            ],
+        )
+
+    # --- 10. Punto G - DJ Blayox Club Edit (Dirty) / Quevedo -> 2022 ---
+    def test_track10_punto_g_club_edit_dirty(self):
+        api = FakeItunesByTerm({
+            "US": [_item("PUNTO G", "Quevedo", "2022-11-04T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Quevedo", "Punto G - DJ Blayox Club Edit (Dirty)")
+        self.assertEqual(year, "2022")
+        self.assertEqual(_term_of(api.calls[0]), "Quevedo Punto G")
+
+    # --- 11. La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg / Salsaloca De Cuba -> 2007 ---
+    def test_track11_la_colegiala_bootleg_with_typo_artist(self):
+        # 公式表記は Salsaloco de Cuba（入力は Salsaloca）。1文字違いの表記ゆれはアーティスト一致として許す
+        api = FakeItunesByTerm({
+            "US": [_item("La Colegiala", "Salsaloco de Cuba", "2007-01-01T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Salsaloca De Cuba", "La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg"
+            )
+        self.assertEqual(year, "2007")
+        self.assertEqual(_term_of(api.calls[0]), "Salsaloca De Cuba La Colegiala")
+
+    def test_track11_returns_empty_without_extra_queries_when_nothing_found(self):
+        api = FakeItunesByTerm({})
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Salsaloca De Cuba", "La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg"
+            )
+        self.assertEqual(year, "")
+        # 共演者・DJ表記なしの1プランだけ（US・JP の2回）。不要な追加検索をしない
+        self.assertEqual(len(api.calls), 2)
+        self.assertEqual([_country_of(c) for c in api.calls], ["US", "JP"])
+
+    # --- ノイズ除去の追加ケース ---
+    def test_title_noise_variants_dj_markers(self):
+        cases = {
+            "I Run (DJcity Intro)": "I Run",
+            "jaana (DJcity Intro - Dirty)": "jaana",
+            "Back And Forth (Dirty)": "Back And Forth",
+            "Song (Clean)": "Song",
+            "Song (Intro - Dirty)": "Song",
+            "Song (Acap Intro)": "Song",
+            "CHAMPION - DJ Bizzon Champion Acap Intro (Dirty)": "CHAMPION",
+            "Las Solteras - DJ Tek One & DJ-X Remix": "Las Solteras",
+            "Monalisa Remix - GUALTIERO Remix": "Monalisa",
+            "Punto G - DJ Blayox Club Edit (Dirty)": "Punto G",
+            "La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg": "La Colegiala",
+            "Song - Tall Boys Transition": "Song",
+            "Song - DJcity Mashup": "Song",
+            "Song - Flip": "Song",
+            "Song - Rework": "Song",
+            "Song - Cut": "Song",
+            "Song - VIP": "Song",
+            "Song - Extended": "Song",
+            "Song - Intro": "Song",
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(dj._strip_itunes_title_noise(raw), expected)
+
+    def test_trailing_remix_is_only_stripped_when_something_remains(self):
+        self.assertEqual(dj._strip_itunes_title_noise("Remix"), "Remix")
+        self.assertEqual(dj._strip_itunes_title_noise("Monalisa Remix"), "Monalisa")
+        # 名前の途中にハイフンがあるだけのタイトルはダッシュで切らない
+        self.assertEqual(dj._strip_itunes_title_noise("Las Solteras - DJ-X Remix"), "Las Solteras")
+
+    def test_primary_artist_fallback_strips_trailing_dot(self):
+        api = FakeItunesByTerm({
+            ("US", "HAVEN. & Kaitlin Aragon I Run"): [],
+            ("JP", "HAVEN. & Kaitlin Aragon I Run"): [],
+            ("US", "HAVEN I Run"): [_item("I Run", "HAVEN. & Kaitlin Aragon", "2025-10-29T12:00:00Z")],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("HAVEN. & Kaitlin Aragon", "I Run (DJcity Intro)")
+        self.assertEqual(year, "2025")
+        self.assertEqual(
+            [_term_of(c) + "/" + _country_of(c) for c in api.calls],
+            [
+                "HAVEN. & Kaitlin Aragon I Run/US",
+                "HAVEN. & Kaitlin Aragon I Run/JP",
+                "HAVEN I Run/US",
+            ],
+        )
+
+    def test_karaoke_cover_and_unrelated_artists_still_rejected_with_dj_noise(self):
+        api = FakeItunesByTerm({
+            "US": [
+                _item("Back and Forth (Dirty)", "The Karaoke Channel", "2001-01-01T12:00:00Z"),
+                _item("Back And Forth (Dirty)", "Some Random Singer", "2002-01-01T12:00:00Z"),
+                _item("Back and Forth", "Cameo", "1986-09-09T12:00:00Z"),
+                _item("Back and Forth (Tribute Version)", "Kehlani", "2003-01-01T12:00:00Z"),
+                _item("Back and Forth", "Rockabye Baby! Lullaby Ensemble", "2004-01-01T12:00:00Z"),
+            ],
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year("Kehlani ft. Missy Elliott", "Back And Forth (Dirty)")
+        self.assertEqual(year, "")
+
+    def test_network_error_on_fallback_plan_stops_further_requests(self):
+        api = FakeItunesByTerm({
+            ("US", "Ovy On The Drums, Myke Towers & Saiko DESATAAA"): urllib.error.URLError("down"),
+        })
+        with mock.patch.object(dj.urllib.request, "urlopen", api):
+            year = dj.lookup_itunes_release_year(
+                "Ovy On The Drums, Myke Towers & Saiko", "DESATAAA (Dirty)"
+            )
+        self.assertEqual(year, "")
+        self.assertEqual(len(api.calls), 1)
+
+
 class YearLookupSyntaxTests(unittest.TestCase):
     def test_python39_syntax_and_no_union_annotations_in_new_helpers(self):
         path = ROOT / "dj_tagger.py"
@@ -451,6 +752,8 @@ class YearLookupSyntaxTests(unittest.TestCase):
         tree = ast.parse(source, filename=str(path))
         new_funcs = {
             "_normalize_itunes_match_text", "_clean_title_for_itunes_match",
+            "_strip_itunes_title_noise", "_strip_trailing_artist_punct",
+            "_itunes_input_artist_pieces", "_itunes_query_variants",
             "_itunes_artist_variants", "_itunes_title_matches", "_itunes_artist_matches",
             "_find_itunes_year_in_results", "_fetch_itunes_songs", "lookup_itunes_release_year",
             "clear_itunes_year_cache",

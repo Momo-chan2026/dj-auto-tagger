@@ -721,9 +721,11 @@ ITUNES_REJECT_TITLE_RE = re.compile(
 )
 _ITUNES_TITLE_NOISE_PAREN_RE = re.compile(
     r"\s*[\(\[]([^)\]]*(?:\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bremaster(?:ed)?\b|"
-    r"\bradio edit\b|\bsingle version\b|\balbum version\b|\bexplicit\b|\bclean\b|"
+    r"\bradio edit\b|\bsingle version\b|\balbum version\b|\bexplicit\b|\bclean\b|\bdirty\b|"
     r"\bdeluxe\b|\bmono\b|\bstereo\b|\bedit\b|\bremix\b|\bmix\b|\blive\b|\bacoustic\b|"
-    r"\bversion\b)[^)\]]*)[\)\]]",
+    r"\bversion\b|\bdjcity\b|\bintro\b|\bacap(?:p?ella)?\b|\bhype\b|\bshort edit\b|\bquick edit\b|"
+    r"\bbootleg\b|\bmashup\b|\btransition\b|\brework\b|\bflip\b|\bvip\b|\bextended\b|"
+    r"\binst(?:rumental)?\b)[^)\]]*)[\)\]]",
     re.IGNORECASE,
 )
 _ITUNES_TITLE_NOISE_DASH_RE = re.compile(
@@ -732,8 +734,25 @@ _ITUNES_TITLE_NOISE_DASH_RE = re.compile(
     r"edit|remix|mix|version).*$",
     re.IGNORECASE,
 )
+# 「曲名 - DJ xxx Acap Intro」「曲名 - xxx Remix」「曲名 - xxx Club Edit」「曲名 - xxx Bootleg」など、
+# ダッシュのあとが DJ エディット語で終わる末尾（レコードプール特有の表記。2026-12-29 強化）。
+# 区切りは前後に空白のあるダッシュだけにする（"DJ-X" のような名前の途中のハイフンでは切らない）。
+_ITUNES_DASH_SEP_RE = re.compile(r"(?:\s+[-–—]\s*|\s*[-–—]\s+)")
+_ITUNES_DJ_TAIL_END_RE = re.compile(
+    r"(?:\b(?:remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|radio\s+edit|single\s+version|"
+    r"album\s+version|explicit|clean|dirty|deluxe(?:\s+edition)?|mono|stereo|live|acoustic|djcity|"
+    r"intro|acapella|acappella|acap|hype|short\s+edit|quick\s+edit|remix|edit|mix|version|bootleg|"
+    r"mashup|transition|rework|flip|vip|extended|instrumental|inst|dub|cut))\s*$",
+    re.IGNORECASE,
+)
+# 曲名の最後に単語で付く「Remix」（"Monalisa Remix" → "Monalisa"）
+_ITUNES_TITLE_TRAILING_REMIX_RE = re.compile(r"\s*\b(?:remix|rmx)\b\s*$", re.IGNORECASE)
 _ITUNES_TITLE_FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+.*$", re.IGNORECASE)
 _ITUNES_ARTIST_FEAT_RE = re.compile(r"\s*(?:[\(\[]\s*)?\b(?:feat\.?|ft\.?|featuring)\b.*$", re.IGNORECASE)
+_ITUNES_ARTIST_PRIMARY_RE = re.compile(
+    r"\s*(?:[\(\[]\s*)?(?:\bfeat(?:uring)?\b\.?|\bft\b\.?|&|,|/|×|\bx\b|\band\b|\bwith\b).*$",
+    re.IGNORECASE,
+)
 _ITUNES_ARTIST_SPLIT_RE = re.compile(
     r"\s*(?:[\(\[]\s*)?(?:\bfeat(?:uring)?\b\.?|\bft\b\.?|&|,|/|×|\bx\b|\band\b|\bwith\b)\s*[\)\]]?\s*",
     re.IGNORECASE,
@@ -749,15 +768,85 @@ def _normalize_itunes_match_text(value: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
-def _clean_title_for_itunes_match(title: str) -> str:
-    """比較用に、曲名から Remaster / Radio Edit / feat. 等の付加情報を除いて正規化する。"""
+def _strip_itunes_title_noise(title: str) -> str:
+    """曲名から Remaster / Radio Edit / feat. に加え、DJcity等のレコードプール特有の表記を除く。
+
+    - 括弧ノイズ: `(DJcity Intro)` / `(DJcity Intro - Dirty)` / `(Dirty)` / `(Clean)` / `(Intro - Dirty)` など
+    - ダッシュ以降のDJエディット表記: `CHAMPION - DJ Bizzon Champion Acap Intro` /
+      `Las Solteras - DJ Tek One & DJ-X Remix` / `Punto G - DJ Blayox Club Edit (Dirty)` /
+      `La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg` など
+    - 末尾の単語 Remix: `Monalisa Remix` → `Monalisa`
+    """
     s = unicodedata.normalize("NFKC", title or "").strip()
     if not s:
         return ""
-    s = _ITUNES_TITLE_NOISE_PAREN_RE.sub("", s)
-    s = _ITUNES_TITLE_NOISE_DASH_RE.sub("", s)
-    s = _ITUNES_TITLE_FEAT_TAIL_RE.sub("", s)
-    return _normalize_itunes_match_text(s)
+    prev = None
+    while prev != s:
+        prev = s
+        s = _ITUNES_TITLE_NOISE_PAREN_RE.sub("", s).strip()
+        s = _ITUNES_TITLE_NOISE_DASH_RE.sub("", s).strip()
+        # ダッシュ以降がDJエディット語で終わる場合は、そのダッシュ以降を落とす
+        for m in _ITUNES_DASH_SEP_RE.finditer(s):
+            tail = s[m.end():].strip()
+            if tail and _ITUNES_DJ_TAIL_END_RE.search(tail):
+                s = s[:m.start()].strip()
+                break
+    s = _ITUNES_TITLE_FEAT_TAIL_RE.sub("", s).strip()
+    stripped_remix = _ITUNES_TITLE_TRAILING_REMIX_RE.sub("", s).strip()
+    if stripped_remix:
+        s = stripped_remix
+    return s
+
+
+def _clean_title_for_itunes_match(title: str) -> str:
+    """比較用に、曲名から Remaster / Radio Edit / feat. / DJエディット表記 等を除いて正規化する。"""
+    return _normalize_itunes_match_text(_strip_itunes_title_noise(title))
+
+
+def _strip_trailing_artist_punct(name: str) -> str:
+    """検索語用に、アーティスト名の末尾のピリオド・カンマ等を除く（例: "HAVEN." → "HAVEN"）。"""
+    s = unicodedata.normalize("NFKC", name or "").strip()
+    trimmed = re.sub(r"[\s\.,;:]+$", "", s).strip()
+    return trimmed or s
+
+
+def _itunes_input_artist_pieces(artist: str) -> list:
+    """入力アーティスト名を共演者ごとに分け、それぞれの表記バリエーション（リスト）のリストにして返す。"""
+    base = unicodedata.normalize("NFKC", artist or "").strip()
+    if not base:
+        return []
+    pieces = [p.strip() for p in _ITUNES_ARTIST_SPLIT_RE.split(base) if p.strip()]
+    out = []
+    for p in pieces:
+        v = _itunes_artist_variants(p)
+        if v:
+            out.append(v)
+    return out
+
+
+def _itunes_query_variants(artist: str, title: str) -> list:
+    """iTunes検索で試す (artist, title) の組み合わせを優先順に返す（重複なし）。
+
+    1. feat. 以降を除いたアーティスト + DJ表記を除いた曲名（従来の検索語）
+    2. 共演者を最初の1人に絞ったアーティスト + 同じ曲名（例: "HAVEN. & Kaitlin Aragon" → "HAVEN"）
+    """
+    artist_nfkc = unicodedata.normalize("NFKC", artist or "").strip()
+    raw_title = unicodedata.normalize("NFKC", title or "").strip()
+    title_clean = _strip_itunes_title_noise(raw_title) or raw_title
+    search_artist = _ITUNES_ARTIST_FEAT_RE.sub("", artist_nfkc).strip() or artist_nfkc
+    primary_artist = _ITUNES_ARTIST_PRIMARY_RE.sub("", artist_nfkc).strip() or artist_nfkc
+    plans = []
+    seen = set()
+    for cand_artist in (search_artist, primary_artist):
+        a = _strip_trailing_artist_punct(cand_artist)
+        if not a or not title_clean:
+            continue
+        key = (a.casefold(), title_clean.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        plans.append((a, title_clean))
+    return plans
 
 
 def _itunes_artist_variants(artist: str) -> list:
@@ -814,14 +903,24 @@ def _itunes_artist_matches(input_variants: list, cand_artist: str) -> bool:
 
 
 def _find_itunes_year_in_results(artist: str, title: str, results: list) -> str:
-    """iTunes検索結果から、曲名・アーティスト名が一致する候補の一番古いリリース年を返す。"""
+    """iTunes検索結果から、曲名・アーティスト名が一致する候補の一番古いリリース年を返す。
+
+    - カラオケ・トリビュート等、アーティスト名が別物の候補は除外
+    - 共演者が複数いる入力（例: "Lojay, Sarz & Chris Brown"）は、全員の名前が候補のアーティストに
+      含まれる候補（"完全一致"）を優先し、そういう候補があるときはそちらだけを使う
+      （例: "Monalisa Remix" → 2021年の Lojay & Sarz だけのオリジナルではなく、Chris Brown も入る 2022年のリミックス盤を採用）
+    - 入力の一部の名前だけ一致する候補しかなければ、従来どおりそれも対象にする（例: "Kehlani ft. Missy Elliott" → Kehlani 名義の候補）
+    - それでも複数あれば、ベスト盤・再発盤対策として一番古い年を採用
+    """
     if not isinstance(results, list) or not results:
         return ""
     title_norm = _clean_title_for_itunes_match(title)
     artist_variants = _itunes_artist_variants(artist)
+    artist_pieces = _itunes_input_artist_pieces(artist)
     if not title_norm or not artist_variants:
         return ""
-    years = []
+    full_years = []
+    partial_years = []
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -836,8 +935,17 @@ def _find_itunes_year_in_results(artist: str, title: str, results: list) -> str:
         if not _itunes_artist_matches(artist_variants, cand_artist):
             continue
         year = normalize_valid_year(item.get("releaseDate") or "")
-        if year:
-            years.append(year)
+        if not year:
+            continue
+        covered = sum(
+            1 for piece_variants in artist_pieces
+            if _itunes_artist_matches(piece_variants, cand_artist)
+        )
+        if artist_pieces and covered >= len(artist_pieces):
+            full_years.append(year)
+        else:
+            partial_years.append(year)
+    years = full_years if full_years else partial_years
     return min(years) if years else ""
 
 
@@ -880,6 +988,7 @@ def lookup_itunes_release_year(artist: str, title: str, timeout: float = ITUNES_
 
     見つからない・通信エラー・タイムアウト等のときは "" を返す（例外は投げない）。
     同じ (artist, title) は実行中1回だけ検索する。
+    検索語は、DJエディット表記を除いた素の曲名・主演アーティストに段階的に切り替えて試す。
     """
     artist = unicodedata.normalize("NFKC", artist or "").strip()
     title = unicodedata.normalize("NFKC", title or "").strip()
@@ -889,15 +998,19 @@ def lookup_itunes_release_year(artist: str, title: str, timeout: float = ITUNES_
     if memo_key in _ITUNES_YEAR_MEMO:
         return _ITUNES_YEAR_MEMO[memo_key]
     found = ""
+    aborted = False
     try:
-        search_artist = _ITUNES_ARTIST_FEAT_RE.sub("", artist).strip() or artist
-        for country in ITUNES_COUNTRIES:
-            results = _fetch_itunes_songs(search_artist, title, country, timeout)
-            if results is None:
+        for q_artist, q_title in _itunes_query_variants(artist, title):
+            if aborted or found:
                 break
-            found = _find_itunes_year_in_results(artist, title, results)
-            if found:
-                break
+            for country in ITUNES_COUNTRIES:
+                results = _fetch_itunes_songs(q_artist, q_title, country, timeout)
+                if results is None:
+                    aborted = True
+                    break
+                found = _find_itunes_year_in_results(artist, title, results)
+                if found:
+                    break
     except Exception:
         found = ""
     _ITUNES_YEAR_MEMO[memo_key] = found

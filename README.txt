@@ -148,7 +148,15 @@
    - リリース年の iTunes 自動補完（2026-12-29〜）:
      ・元ファイルの年タグも AI の推定年も空欄だった曲だけ、iTunes Search API（無料・APIキー不要）で曲を検索し、一致した候補の一番古いリリース年を採用（ベスト盤・再発盤より元のリリース年を優先）
      ・曲名・アーティスト名が十分一致する候補だけを採用（カラオケ・トリビュート・ララバイ等のカバーは除外）
-     ・USストアで見つからなければJPストアも確認。見つからない・通信エラー・タイムアウト時は空欄のまま続行（処理は止まらない）
+     ・検索語・一致判定は DJcity 等のレコードプール特有の表記に対応（2026-12-29 強化）:
+       ・曲名の括弧ノイズ `(DJcity Intro)` / `(DJcity Intro - Dirty)` / `(Dirty)` / `(Clean)` / `(Intro - Dirty)` 等を除去
+       ・「曲名 - DJ xxx Acap Intro」「曲名 - xxx Remix」「曲名 - xxx Club Edit」「曲名 - xxx Bootleg」「曲名 - Transition / Mashup / Flip / Rework / Cut / VIP / Extended / Intro」など、ダッシュ以降が DJ エディット語で終わる末尾を除去（`CHAMPION - DJ Bizzon Champion Acap Intro (Dirty)` → `CHAMPION`、`Las Solteras - DJ Tek One & DJ-X Remix` → `Las Solteras`、`Punto G - DJ Blayox Club Edit (Dirty)` → `Punto G`、`La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg` → `La Colegiala`）
+       ・末尾の単語 `Remix` を除去（`Monalisa Remix - GUALTIERO Remix` → `Monalisa`）
+       ・全検索語で、返ってきた候補のアーティストを（共演者を含む）入力アーティスト名と照合し、カバー・カラオケ・悩らわしい別アーティストは拒否
+       ・1回目の検索語（feat. 以降を除いたアーティスト + 素の曲名）で見つからないときは、共演者を先頭の1人に絞った検索語（`HAVEN. & Kaitlin Aragon` → `HAVEN`、`Ovy On The Drums, Myke Towers & Saiko` → `Ovy On The Drums`）も試す（末尾のピリオドは除く）
+       ・共演者が複数いる入力は、アーティスト欄に全員の名前が入っている候補を優先（`Lojay, Sarz & Chris Brown` の `Monalisa Remix` → 2021年の Lojay & Sarz だけのオリジナルではなく、3人全員が入る 2022年のリミックス盤を採用）。全員一致の候補が無ければ、一部一致の候補の一番古い年を使う
+       ・USストアで見つからなければ JP ストアも確認。検索 API の索引に無い曲（Apple Music には存在しても search 結果が 0 件の曲）は空欄のまま
+     ・見つからない・通信エラー・タイムアウト時は空欄のまま続行（処理は止まらない）
      ・補完できた曲は確認画面に `Year補完(iTunes): 2024` のように表示し、`tag_log.csv` の `Year` 列にも記録
      ・iTunes検索での補完をスキップしたい場合は `--no-year-search`
 
@@ -374,6 +382,14 @@
    - `Transition` で元ジャンルが6ジャンルの曲（例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Latin, #Dembow`、`#Latin, #Reggaeton`）は従来どおり `#Latin` が先頭
    - プロンプトは未変更のため `prompt_rules_hash` は変わらず、解析キャッシュは無効にならない
    - `tests/test_transition_grouping.py`（`DembowLatinFirstTests` / `LatinSixGenresFirstTests`）・`tests/test_salsa_country_override.py`・`tests/test_dj_tagger.py` の期待値を通常曲用に更新（計365件、Python 3.9 構文チェック含む）
+
+7-18. iTunes 年補完のノイズ除去・アーティスト検索強化（2026-12-29〜）
+   - ユーザーのスクリーンショットで年が空欄になっていた実曲11曲（`I Run (DJcity Intro)` / `CHAMPION - DJ Bizzon Champion Acap Intro (Dirty)` / `Back And Forth (Dirty)` / `Vagabundo, Borracho y Loco` / `Las Solteras - DJ Tek One & DJ-X Remix` / `Monalisa Remix - GUALTIERO Remix` / `Nobody Can Know Me Like You Do (DJcity Intro)` / `jaana (DJcity Intro - Dirty)` / `DESATAAA (Dirty)` / `Punto G - DJ Blayox Club Edit (Dirty)` / `La Colegiala - Lincoln Baio Estoy De Tu Parte Bootleg`）をライブの iTunes Search API で確認し、取れない原因を修正
+   - 主な修正: `_strip_itunes_title_noise()` を追加し、DJcity特有の括弧ノイズ（`(DJcity Intro)` / `(DJcity Intro - Dirty)` / `(Dirty)` など）と、ダッシュ以降が DJ エディット語で終わる末尾（Acap Intro / Remix / Club Edit / Bootleg / Transition / Mashup / Flip / Rework / Cut / VIP / Extended / Intro）と、末尾の単語 `Remix` を曲名の検索語・一致判定から除去。`Monalisa Remix - GUALTIERO Remix` → `Monalisa`
+   - `_itunes_query_variants()` を追加（Python 3.9 互換）: 1回目は feat. 以降を除いたアーティスト + 素の曲名、見つからなければ共演者を先頭1人に絞った検索語（`_ITUNES_ARTIST_PRIMARY_RE`・末尾のピリオド除去 `_strip_trailing_artist_punct()`）も試す。共演者・DJ表記がない曲は従来どおり US・JP の2回だけ（追加検索しない）
+   - `_find_itunes_year_in_results()` は共演者全員が候補のアーティスト欄に含まれる候補（`_itunes_input_artist_pieces()` で全員一致を判定）を優先し、そういう候補があればそちらから一番古い年を採用。無ければ一部一致の候補の一番古い年（従来どおり）。カラオケ・トリビュート・カバー・別アーティストの拒否は従来どおり
+   - ライブ検証（2026-12-29・US/JPストア）: 11曲中8曲が取得（2025 / 2026 / 1996 / 2012 / 2022 / 2026 / 2026 / 2022）。残る3曲は iTunes Search API の検索結果自体が 0 件だった（`CHAMPION` Jumbee と `DESATAAA` Ovy On The Drums 等は Apple Music には存在するが search の索引に入っておらず、`La Colegiala` Salsaloca De Cuba は US・JP の search で0件。正式表記 `Salsaloco de Cuba La Colegiala` でも0件）。誤一致を増やさないため、これらは空欄のままとする
+   - `tests/test_year_lookup.py` に `ItunesYearLookupScreenshotTests`（モックHTTP）を追加（18件追加・計383件、Python 3.9 構文チェック含む）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

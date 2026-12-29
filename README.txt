@@ -177,6 +177,15 @@
      ・`genre` が `Transition` の曲は、元ジャンル（`Hip Hop` / `Main Stream` / `R & B` / `Reggaeton` / `Latin` / `House` / `Dancehall` 等）を `comment` 欄ではなく **グループ欄に `#` タグとして付与**（例: `Hip Hop` -> `#HipHop`, `R & B` -> `#R&B`, `Main Stream` -> `#Pop`, `Reggaeton` -> `#Reggaeton`）
      ・**元ジャンルが `Main Stream` のときは `#MainStream` ではなく `#Pop` を付与**（2026-12-22 ユーザー指定。`Main Stream` / `MainStream` / `#MainStream` の表記ゆれや大文字小文字を問わず `#Pop` にする）
      ・プログラム側の `format_transition_genre_tag()` がジャンル名内の空白を詰めて `#` を1つに整形し（AIが `#Dancehall` のように `#` を付けていても二重にしない）、既存のグループタグは残して重複なく追記する。`comment` には元ジャンルを追加しない
+     ・**Transition の元ジャンル補完（2026-12-29〜）**: Gemini が `transition_genre` を空（または `Transition`・ゴミ値）で返したとき／旧キャッシュに `transition_genre` が無いときでも、`infer_transition_genre()` が次の優先順で元ジャンルを決めてグループ欄に `#` タグを付ける（どの結果も最後は `format_transition_genre_tag()` で整形。`#Transition` は絶対に付けない）
+       ① Gemini の `transition_genre`（大文字小文字・`#` 付き等の表記ゆれは正式名に寄せる）
+       ② 元ファイルの genre タグ（`Hip Hop` / `Reggaeton` / `Dancehall` 等の許可ジャンル、`Pop` は `Main Stream` = `#Pop`、`Hip-Hop/Rap` → `#HipHop`、`R&B/Soul` → `#R&B` 等の別名も吸収）
+       ③ 曲名・ファイル名のジャンル語（例: `100-126 Dembow - Luis R Transition　Brian Matrix` → `#Dembow`。`Latin House` は `House` / `Latin` より優先。単語の一部・紛らわしい短い語では反応しない）
+       ④ 旧仕様（2026-12-21まで）で `comment` に入っていた元ジャンル（カンマ区切りの要素がジャンル名と完全に一致したときだけ）
+       ⑤ 既存 grouping のタグ（`#EastCoast` / `#WestCoast` / `#South` / `#Midwest` → `#HipHop` 等）
+       ⑥ アーティスト名のヒント `TRANSITION_ARTIST_GENRE_HINTS`（例: `Drake` → `Hip Hop` = `#HipHop`、`Dua Lipa` → `Main Stream` = `#Pop`。曲名にジャンル語が無い Transition の最後の補助。必要に応じて追記可）
+       ・補完したときは解析ログに `Transition補完: #Dembow` のように表示する
+       ・`resolve_genre()` も `transition` / `hip hop` のような大文字小文字・空白ゆれを許可ジャンルとして認識するようになった
    - 日本のアーティスト特別ルール（タイトルにジャンル指定がない場合）:
      ・子供向け（Kids）以外はすべて「J Rap」または「J-Pop」に分類
      ・日本語ヒップホップ／R&B／レゲエ →「J Rap」
@@ -329,6 +338,15 @@
    - `HIPHOP_REGION_TAGS` から `#atlanta` を削除。`hashtags_db.csv` から `#Atlanta` の行を削除し、`#EastCoast` / `#WestCoast` / `#South` / `#Midwest` の説明に統合する主要都市を追記
    - `new_hashtags` に含まれる都市・州タグは `append_new_hashtags()` でも除外し、`hashtags_db.csv` に追加されないようにした
    - `tests/test_hiphop_region_normalization.py` を追加。プロンプト変更により解析キャッシュ（`.dj_tagger_cache.json`）は自動で無効になり、初回実行時は全曲解析し直しになる
+
+7-14. Transition の元ジャンル補完（grouping に必ずグループが入るように）（2026-12-29〜）
+   - ユーザー報告「ありがとう！あと、Transitionにグループが入ってない」を受けて修正。例: `100-126 Dembow - Luis R Transition　Brian Matrix` / `100-130 Hoe Phase - Tall Boys Transition (Dirty)　Drake` / `85-105 2 Hard 4 The Radio - DJcity Transition (Dirty)　Drake` / `100-124 Don't Start Now - Tall Boys Transition　Dua Lipa`
+   - 原因: `new_genre == "Transition"` のとき、Gemini の `transition_genre` が空（出力漏れ・旧キャッシュにキーが無い等）だと `grouping` に何も入らなかった（`format_transition_genre_tag` / `strip_mainstream_tag` / `merge_comma_tags` / `write_audio_meta` にグループを消すバグは無し）。プロンプトは変更していないので解析キャッシュは無効にならない
+   - `infer_transition_genre()` を追加（Python 3.9 互換）：① `transition_genre` → ② 元ファイルの genre → ③ 曲名・ファイル名のジャンル語 → ④ 旧 comment → ⑤ 既存 grouping のタグ → ⑥ アーティスト名のヒント、の優先順で元ジャンル名を決める
+   - `TRANSITION_GENRE_KEYWORDS`（`Dembow`, `Reggaeton`, `Hip Hop`, `R & B`, `Latin House`, `Latin Trap`, `Latin Afro`, `House`, `Dancehall`, `Reggae`, `Afrobeats`, `Guaracha`, `Moombahton`, `Salsa`, `Bachata`, `Merengue`, `Cumbia`, `Soca`, `EDM`, `Main Stream` 等。一致した文字列が一番長いものを優先し、単語境界つき）。`TRANSITION_GENRE_ALIASES`（`Pop` → `Main Stream`、`Hip-Hop/Rap` → `Hip Hop`、`R&B/Soul` → `R & B` 等）、`TRANSITION_GROUPING_TAG_GENRES`（`#EastCoast` 等 → `Hip Hop`）、`TRANSITION_ARTIST_GENRE_HINTS`（`Drake` → `Hip Hop`、`Dua Lipa` → `Main Stream` 等の有名アーティストのヒント）を追加
+   - `main()` で Transition のときは常に `infer_transition_genre()` を通し、補完できたときは `Transition補完: #Dembow` のようにログ表示。`Main Stream` のときは `#MainStream` を残さず `#Pop`。`#Transition` は絶対に付けない。Transition 以外の曲には影響しない
+   - `resolve_genre()` は `transition` / `hip hop` のような大文字小文字・空白・ハイフン・全角ゆれも許可ジャンルとして認識するように（`Pop` 等の別名は従来どおり許可リストにないものとして扱う）
+   - `tests/test_transition_grouping.py` を追加（39件・計339件）
 
 7-2. 確認画面（--review）の誤終了防止とタイムアウト（2026-12-21〜・dj_tagger.py / itunes_snstrend_tagger.py 共通）
    - 確認を待つ前に、端末の標準入力に残っている未読の改行（前の操作で押した Enter など）を捨てる（`termios.tcflush`）

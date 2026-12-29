@@ -346,6 +346,334 @@ def format_transition_genre_tag(trans_genre: str) -> str:
     return "#" + compact
 
 
+# ====================================================================
+# Transition の元ジャンル補完（2026-12-29〜・Python 3.9 互換）
+# ====================================================================
+# Gemini が transition_genre を空で返した場合（出力漏れ・旧キャッシュ等）でも、
+# Transition 曲の grouping に元ジャンルの #タグが入るように次の優先順で補う:
+#   1. Gemini の transition_genre
+#   2. 元ファイルの genre タグ（iTunes / DJプールが付けたジャンル。"Pop" は Main Stream 扱い）
+#   3. 曲名・ファイル名に含まれるジャンル語（例: "100-126 Dembow - Luis R Transition" -> Dembow）
+#   4. 旧仕様（2026-12-21まで）で comment に入っていた元ジャンル（完全一致のみ）
+#   5. 既存 grouping のタグ（#EastCoast 等 -> Hip Hop）
+#   6. アーティスト名のヒント（TRANSITION_ARTIST_GENRE_HINTS。例: Drake -> Hip Hop）
+
+# 許可リスト（ALLOWED_GENRES）には無いが、Transition の元ジャンルとして使える名前（プロンプトの例に合わせる）
+TRANSITION_EXTRA_GENRE_NAMES = ("Latin",)
+
+# 表記ゆれ・iTunes/DJプールの表記 -> 正式なジャンル名（キーは _transition_compact_genre した形）
+TRANSITION_GENRE_ALIASES = {
+    "pop": "Main Stream",
+    "hiphoprap": "Hip Hop",
+    "rap": "Hip Hop",
+    "rnb": "R & B",
+    "r&bsoul": "R & B",
+    "rnbsoul": "R & B",
+    "randb": "R & B",
+    "rhythmandblues": "R & B",
+    "afrobeat": "Afrobeats",
+    "funky": "Funki",
+}
+
+# 曲名・ファイル名からジャンル語を拾うときの一覧（(正式名, 正規表現)）。
+# 一致した文字列が一番長いものを採用するので、順序に関係なく "Latin House" が "House" / "Latin" より
+# 優先される。短い・紛らわしい語（Pop / Dance / Rock 等）は誤爆しやすいので入れていない。
+TRANSITION_GENRE_KEYWORDS = (
+    ("Latin House", r"latin[\s\-_]*house"),
+    ("Latin Trap", r"latin[\s\-_]*trap"),
+    ("Latin Afro", r"latin[\s\-_]*afro"),
+    ("Spanish Reggae", r"spanish[\s\-_]*reggae"),
+    ("Spanish Rap", r"spanish[\s\-_]*rap"),
+    ("Main Stream", r"main[\s\-_]*stream"),
+    ("Hip Hop", r"hip[\s\-_]*hop"),
+    ("R & B", r"r\s*&\s*b|r\s+and\s+b|rnb"),
+    ("Dancehall", r"dance[\s\-_]*hall"),
+    ("Afrobeats", r"afro[\s\-_]*beats?"),
+    ("Moombahton", r"moombahton"),
+    ("Guaracha", r"guaracha"),
+    ("Reggaeton", r"reggaeton"),
+    ("Merengue", r"merengue"),
+    ("Bachata", r"bachata"),
+    ("Cumbia", r"cumbia"),
+    ("Dembow", r"dembow"),
+    ("Salsa", r"salsa"),
+    ("Soca", r"soca"),
+    ("Reggae", r"reggae"),
+    ("House", r"house"),
+    ("Disco", r"disco"),
+    ("Funki", r"funky|funki"),
+    ("Chacha", r"cha[\s\-_]*cha"),
+    ("EDM", r"edm"),
+    ("J-Pop", r"j[\s\-_]*pop"),
+    ("K-Pop", r"k[\s\-_]*pop"),
+    ("J Rap", r"j[\s\-_]*rap"),
+    ("Latin", r"latin"),
+)
+
+# 既存 grouping のタグから元ジャンルが推測できるもの（曖昧なタグ #Pop 等は入れない）
+TRANSITION_GROUPING_TAG_GENRES = {
+    "eastcoast": "Hip Hop",
+    "westcoast": "Hip Hop",
+    "south": "Hip Hop",
+    "midwest": "Hip Hop",
+    "citypop": "J-Pop",
+    "jap-r&b": "J Rap",
+    "jap-reggae": "J Rap",
+}
+
+# 最後の手がかり: アーティスト名 -> よく知られたジャンル（キーは小文字・英数字のみ）。
+# 「Transition なのに曲名・元ジャンル・コメントのどれにも手がかりが無い」ときだけ使う。
+# 例: "100-130 Hoe Phase - Tall Boys Transition (Dirty)　Drake" -> Hip Hop (#HipHop)
+# 例: "100-124 Don't Start Now - Tall Boys Transition　Dua Lipa" -> Main Stream (#Pop)
+# 必要に応じて追記してよい（アーティストの曲でもジャンルが揺れることはあるので、あくまで最後の補助）。
+TRANSITION_ARTIST_GENRE_HINTS = {
+    # Hip Hop
+    "drake": "Hip Hop",
+    "kendricklamar": "Hip Hop",
+    "kanyewest": "Hip Hop",
+    "ye": "Hip Hop",
+    "jayz": "Hip Hop",
+    "eminem": "Hip Hop",
+    "nickiminaj": "Hip Hop",
+    "travisscott": "Hip Hop",
+    "megantheestallion": "Hip Hop",
+    "lilwayne": "Hip Hop",
+    "lilbaby": "Hip Hop",
+    "jcole": "Hip Hop",
+    "cardib": "Hip Hop",
+    "gunna": "Hip Hop",
+    "youngthug": "Hip Hop",
+    "playboicarti": "Hip Hop",
+    "asaprocky": "Hip Hop",
+    "50cent": "Hip Hop",
+    "future": "Hip Hop",
+    "tyga": "Hip Hop",
+    "quavo": "Hip Hop",
+    "offset": "Hip Hop",
+    # R & B
+    "theweeknd": "R & B",
+    "sza": "R & B",
+    "chrisbrown": "R & B",
+    "usher": "R & B",
+    "beyonce": "R & B",
+    "rihanna": "R & B",
+    "brysontiller": "R & B",
+    "summerwalker": "R & B",
+    "jheneaiko": "R & B",
+    "neyo": "R & B",
+    "treysongz": "R & B",
+    "danielcaesar": "R & B",
+    "giveon": "R & B",
+    "partynextdoor": "R & B",
+    "brentfaiyaz": "R & B",
+    # Main Stream
+    "dualipa": "Main Stream",
+    "taylorswift": "Main Stream",
+    "arianagrande": "Main Stream",
+    "edsheeran": "Main Stream",
+    "brunomars": "Main Stream",
+    "billieeilish": "Main Stream",
+    "ladygaga": "Main Stream",
+    "harrystyles": "Main Stream",
+    "justinbieber": "Main Stream",
+    "mileycyrus": "Main Stream",
+    "sabrinacarpenter": "Main Stream",
+    "oliviarodrigo": "Main Stream",
+    "katyperry": "Main Stream",
+    # Afrobeats
+    "burnaboy": "Afrobeats",
+    "wizkid": "Afrobeats",
+    "davido": "Afrobeats",
+    "tems": "Afrobeats",
+}
+
+# 元ジャンルとして使えないゴミ値（_transition_compact_genre した形）
+TRANSITION_JUNK_GENRE_KEYS = (
+    "other", "others", "unknown", "unsorted", "none", "null", "na", "nan",
+    "不明", "なし", "その他", "未設定", "未分類", "ジャンル不明",
+)
+
+
+def _transition_compact_genre(value) -> str:
+    """ジャンル名・タグ比較用のキー（アクセント・全角・記号・大文字小文字の違いを吸収）。"""
+    text = normalize_latin_accents(unicodedata.normalize("NFKC", str(value or "")))
+    text = text.strip().lstrip("#").strip()
+    return re.sub(r"[\s_\-./]+", "", text).casefold()
+
+
+def is_transition_name(value) -> bool:
+    """値が Transition そのもの（表記ゆれ・#付き含む）か。Transition は元ジャンルとして使わない。"""
+    return _transition_compact_genre(value) == "transition"
+
+
+def is_transition_junk_genre(value) -> bool:
+    """元ジャンルとして使えない空・ゴミ値（Other / Unknown / Transition など）か。"""
+    key = _transition_compact_genre(value)
+    if not key:
+        return True
+    if key in TRANSITION_JUNK_GENRE_KEYS:
+        return True
+    return is_transition_name(value)
+
+
+def _transition_genre_lookup(allowed_genres) -> dict:
+    """正規化キー -> 正式なジャンル名 の対応表を作る。"""
+    lookup = {}
+    for name in TRANSITION_EXTRA_GENRE_NAMES:
+        lookup[_transition_compact_genre(name)] = name
+    for g in (allowed_genres or []):
+        if not isinstance(g, str):
+            continue
+        name = g.strip()
+        if not name or is_transition_junk_genre(name):
+            continue
+        lookup[_transition_compact_genre(name)] = name
+    for key, name in TRANSITION_GENRE_ALIASES.items():
+        if key not in lookup:
+            lookup[key] = name
+    return lookup
+
+
+def _canonical_allowed_genre(value) -> str:
+    """ALLOWED_GENRES のどれかと表記ゆれ込みで一致すればその正式名を返す（別名・追加ジャンルは見ない）。
+
+    resolve_genre() 用（"Pop" を Main Stream に寄せたりはしない）。
+    """
+    key = _transition_compact_genre(value)
+    if not key:
+        return ""
+    for g in ALLOWED_GENRES:
+        if _transition_compact_genre(g) == key:
+            return g
+    return ""
+
+
+def canonical_transition_genre(value, allowed_genres=None) -> str:
+    """Transition の元ジャンル名を正式表記へ寄せる（許容リスト・別名に無ければ ""）。
+
+    例: "hip hop" -> "Hip Hop", "Hip-Hop/Rap" -> "Hip Hop", "R&B" -> "R & B",
+        "Pop" -> "Main Stream", "reggaetón" -> "Reggaeton", "Latin" -> "Latin"。
+    "Transition" / "Other" / "Unknown" / 空 は ""。
+    """
+    if value is None:
+        return ""
+    if is_transition_junk_genre(value):
+        return ""
+    allowed = ALLOWED_GENRES if allowed_genres is None else allowed_genres
+    return _transition_genre_lookup(allowed).get(_transition_compact_genre(value), "")
+
+
+def _find_transition_genre_keyword(text) -> str:
+    """曲名・ファイル名から既知のジャンル語を探す（一致した文字列が一番長いものを優先）。"""
+    if not text:
+        return ""
+    norm = normalize_latin_accents(unicodedata.normalize("NFKC", str(text))).lower()
+    best = ""
+    best_len = 0
+    for canonical, pattern in TRANSITION_GENRE_KEYWORDS:
+        m = re.search(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % pattern, norm)
+        if m:
+            length = m.end() - m.start()
+            if length > best_len:
+                best, best_len = canonical, length
+    return best
+
+
+def _find_transition_genre_in_comment(comment, allowed_genres=None) -> str:
+    """旧仕様（〜2026-12-21）で comment に入っていた元ジャンル名を拾う。
+
+    カンマ区切りの各要素がジャンル名と完全に一致するときだけ採用する
+    （自由文のコメントや絵文字をタグにしてしまわないため）。
+    comment は文字列でも文字列のリストでも受け付ける。
+    """
+    items = comment if isinstance(comment, (list, tuple, set)) else [comment]
+    allowed = ALLOWED_GENRES if allowed_genres is None else allowed_genres
+    lookup = _transition_genre_lookup(allowed)
+    for text in items:
+        if not text:
+            continue
+        for part in re.split(r"[,、;；\n]+", str(text)):
+            key = _transition_compact_genre(part)
+            if key and key in lookup:
+                return lookup[key]
+    return ""
+
+
+def _find_transition_genre_in_grouping(grouping) -> str:
+    """既存 grouping のタグから元ジャンルが分かるときだけ返す（#EastCoast -> Hip Hop 等）。"""
+    if not grouping:
+        return ""
+    for raw in str(grouping).split(","):
+        slug = raw.strip().lstrip("#").strip().casefold()
+        if slug in TRANSITION_GROUPING_TAG_GENRES:
+            return TRANSITION_GROUPING_TAG_GENRES[slug]
+    return ""
+
+
+def _transition_artist_key(artist) -> str:
+    """アーティスト名の照合キー（小文字・英数字のみ。feat. 等の共演者は先頭だけ見る）。"""
+    text = normalize_latin_accents(unicodedata.normalize("NFKC", str(artist or ""))).lower()
+    primary = re.split(r"\s*(?:feat\.?|ft\.?|featuring|with\b|and\b|&|×|,|/)\s*", text)[0]
+    return re.sub(r"[^a-z0-9]+", "", primary)
+
+
+def _find_transition_genre_from_artist(artist) -> str:
+    key = _transition_artist_key(artist)
+    if not key:
+        return ""
+    return TRANSITION_ARTIST_GENRE_HINTS.get(key, "")
+
+
+def infer_transition_genre(trans_genre="", meta_genre="", title="", filename="", comment="",
+                           allowed_genres=None, artist="", grouping="") -> str:
+    """Transition 曲の元ジャンル名を決める（見つからなければ "" を返す・Python 3.9 互換）。
+
+    優先順:
+      1. Gemini の transition_genre（空・"Transition"・ゴミ値は無視し、正式表記に寄せる）
+      2. 元ファイルの genre タグ（許可ジャンル・別名に一致するものだけ。"Pop" は Main Stream）
+      3. 曲名・ファイル名に含まれるジャンル語（"100-126 Dembow - ... Transition" -> Dembow）
+      4. 旧仕様で comment に入っていた元ジャンル（カンマ区切りの要素が完全一致したときだけ）
+      5. 既存 grouping のタグ（#EastCoast -> Hip Hop 等）
+      6. アーティスト名のヒント（TRANSITION_ARTIST_GENRE_HINTS。Drake -> Hip Hop 等）
+    返り値は format_transition_genre_tag() にそのまま渡せるジャンル名。
+    """
+    allowed = ALLOWED_GENRES if allowed_genres is None else allowed_genres
+
+    # 1. Gemini の transition_genre
+    raw = unicodedata.normalize("NFKC", str(trans_genre or "")).strip()
+    if raw and not is_transition_junk_genre(raw):
+        canonical = canonical_transition_genre(raw, allowed)
+        if canonical:
+            return canonical
+        # 許可リストに無い名前でも、明らかな失敗値でなければ AI の判断をそのまま使う
+        cleaned = raw.lstrip("#").strip()
+        if cleaned and len(cleaned) <= 30 and "," not in cleaned:
+            return cleaned
+
+    # 2. 元ファイルの genre タグ
+    canonical = canonical_transition_genre(meta_genre, allowed)
+    if canonical:
+        return canonical
+
+    # 3. 曲名・ファイル名のジャンル語
+    keyword = _find_transition_genre_keyword(title) or _find_transition_genre_keyword(filename)
+    if keyword:
+        return keyword
+
+    # 4. 旧仕様（〜2026-12-21）の comment
+    legacy = _find_transition_genre_in_comment(comment, allowed)
+    if legacy:
+        return legacy
+
+    # 5. 既存 grouping のタグ
+    from_grouping = _find_transition_genre_in_grouping(grouping)
+    if from_grouping:
+        return from_grouping
+
+    # 6. アーティスト名のヒント
+    return _find_transition_genre_from_artist(artist)
+
+
 def normalize_valid_year(val) -> str:
     """タグやAI応答から受け取った年表記を、妥当な4桁西暦（19xx / 20xx）に正規化する。
 
@@ -1307,11 +1635,18 @@ def resolve_genre(ai_genre: str, meta_genre: str = "") -> tuple:
     g = (ai_genre or "").strip()
     if g in ALLOWED_GENRES:
         return g, False
+    # 大文字小文字・空白・ハイフン・全角の違い（"transition" / "hip hop" 等）でも許可ジャンルとして扱う
+    canon = _canonical_allowed_genre(g)
+    if canon:
+        return canon, False
     if is_latin_pop_genre(g):
         return LATIN_POP_FALLBACK_GENRE, True
     old = (meta_genre or "").strip()
     if old in ALLOWED_GENRES:
         return old, False
+    canon_old = _canonical_allowed_genre(old)
+    if canon_old:
+        return canon_old, False
     if is_latin_pop_genre(old):
         return LATIN_POP_FALLBACK_GENRE, True
     return "Main Stream", False
@@ -2254,15 +2589,32 @@ def main():
             merged_group = ensure_kanye_midwest_tag(merged_group, new_genre, meta["artist"], meta["title"], meta.get("filename", fpath.name))
             merged_group = ensure_kanye_midwest_tag(merged_group, new_genre, new_artist, meta["title"], meta.get("filename", fpath.name))
             ai_comment = (r.get("comment") or "").strip()
-            trans_genre = (r.get("transition_genre") or "").strip() if new_genre == "Transition" else ""
-            if trans_genre:
+            transition_fill_tag = ""
+            if new_genre == "Transition":
                 # Transition の元ジャンルはコメントではなくグループ（Grouping）に #タグとして入れる（2026-12-22 仕様変更）
-                # 元ジャンルが Main Stream のときは #MainStream ではなく #Pop を付ける（2026-12-22 ユーザー指定）
-                if is_mainstream_name(trans_genre):
-                    merged_group = strip_mainstream_tag(merged_group)
-                trans_tag = normalize_latin_accents(format_transition_genre_tag(trans_genre))
-                if trans_tag:
-                    merged_group = merge_comma_tags(merged_group, trans_tag)
+                # Gemini が transition_genre を返さない（空・"Transition" 等）ときは、元ファイルの genre・
+                # 曲名/ファイル名のジャンル語・旧 comment・既存 grouping・アーティスト名のヒントから補う（2026-12-29〜）
+                raw_trans_genre = (r.get("transition_genre") or "").strip()
+                trans_genre = infer_transition_genre(
+                    raw_trans_genre,
+                    meta.get("genre", ""),
+                    meta.get("title", ""),
+                    meta.get("filename") or fpath.name,
+                    [ai_comment, meta.get("comment", "")],
+                    ALLOWED_GENRES,
+                    artist=(new_artist or meta.get("artist", "")),
+                    grouping=merged_group,
+                )
+                if trans_genre:
+                    # 元ジャンルが Main Stream のときは #MainStream ではなく #Pop を付ける（2026-12-22 ユーザー指定）
+                    if is_mainstream_name(trans_genre):
+                        merged_group = strip_mainstream_tag(merged_group)
+                    trans_tag = normalize_latin_accents(format_transition_genre_tag(trans_genre))
+                    # #Transition はタグとして絶対に付けない
+                    if trans_tag and not is_transition_name(trans_tag):
+                        if not raw_trans_genre or is_transition_junk_genre(raw_trans_genre):
+                            transition_fill_tag = trans_tag
+                        merged_group = merge_comma_tags(merged_group, trans_tag)
             # Hip Hop 地域タグの4大エリア化：都市・州タグ（#Philadelphia / #Atlanta 等）を
             # #EastCoast / #WestCoast / #South / #Midwest に統一する
             merged_group = normalize_hiphop_region_tags(merged_group)
@@ -2298,6 +2650,8 @@ def main():
             print(f"    Genre  : {new_genre} / Year: {final_year or '-'}")
             if year_from_itunes:
                 print(f"    Year補完(iTunes): {final_year}")
+            if transition_fill_tag:
+                print(f"    Transition補完: {transition_fill_tag}")
             print(f"    Group  : {merged_group}")
             print(f"    Comment: {merged_comment}")
 

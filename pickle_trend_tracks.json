@@ -678,5 +678,45 @@
     "category": "Top40",
     "note": "",
     "url": "https://open.spotify.com/track/4VB2EnJzocK1E6fFMTtPPw"
+  },
+  {
+    "id": "2026-12-30-jelita",
+    "date": "2026-12-30",
+    "title": "JELITA",
+    "artist": "YaleeeRoel, Brayo OG, YauwMepha",
+    "genre": "Afro-Beat",
+    "category": "アフロビート",
+    "note": "Tokchart世界4位（7日間+80.2%・毎日1.5万動画超）。",
+    "url": "https://open.spotify.com/track/6PxzyW360xbAIrgzwE233H"
+  },
+  {
+    "id": "2026-12-30-neblina",
+    "date": "2026-12-30",
+    "title": "Neblina",
+    "artist": "Anuel AA, Ovy On The Drums",
+    "genre": "Reggaeton / Latin Trap",
+    "category": "ラテン",
+    "note": "Tokchartラテン3位（毎日3万動画超）・Billboard Hot Latin 7位デビュー。",
+    "url": "https://open.spotify.com/track/3DaqQ9fD4CAWrGCN3pWiso"
+  },
+  {
+    "id": "2026-12-30-bate-coxa",
+    "date": "2026-12-30",
+    "title": "BATE COXA",
+    "artist": "PEDRO SAMPAIO, Mc Iguinho Ct, Gordinho Bolado, MC Marsha",
+    "genre": "Baile Funk",
+    "category": "ラテン",
+    "note": "TikTok世界トレンド46位（24時間+4,100動画）。",
+    "url": "https://open.spotify.com/track/3gnZz7pYaSiZIrsQGvNh8P"
+  },
+  {
+    "id": "2026-12-30-out-of-my-mind",
+    "date": "2026-12-30",
+    "title": "OUT OF MY MIND",
+    "artist": "Kanye West, Ye",
+    "genre": "US Hip-Hop",
+    "category": "USヒップホップ",
+    "note": "Billboard Hot R&B/Hip-Hop Songs初登場10位。",
+    "url": "https://open.spotify.com/track/4MXFcXnEb4JzG6h4vpiUWB"
   }
 ]

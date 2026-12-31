@@ -174,6 +174,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
    - **`Latin Pop` は廃止（使用禁止）**: `Latin Pop` は許可リストから廃止したので、`genre` には絶対に使わないでください。これまで `Latin Pop` に分類していた曲（スペイン語・ラテン圏のポップス／歌モノ／バラード／ラテン・クロスオーバーのポップスなど）は、曲調に合わせて既存のラテンジャンル／許可ジャンルへ振り分けてください（例: ダンス・ポップ調 -> `Main Stream` または `Dance`、R&B寄り -> `R & B`、レゲエトン／デンボウ調 -> `Reggaeton` / `Dembow`、ラテン・トラップ -> `Latin Trap`、ラテン・アフロ -> `Latin Afro`、ラテン・ハウス -> `Latin House`、グアラチャ -> `Guaracha`、ムーンバートン -> `Moombahton`、チャチャ -> `Chacha`、バチャータ -> `Bachata`、サルサ -> `Salsa`、メレンゲ -> `Merengue`、クンビア -> `Cumbia`、スペイン語ラップ -> `Spanish Rap`、スペイン語レゲエ -> `Spanish Reggae`、その他のラテン歌モノ・伝統系 -> `Main Stream` / `Dance` / `R & B` など）。**ラテン・スペイン語の曲は絶対に `World` に入れないでください**。そして、ラテンポップス／スペイン語ポップスに該当する曲の `grouping` には **必ず `#LatinPop`** を含めてください。
    - **Salsa / Bachata / Merengue / Cumbia 優先ルール（絶対）**: ラテン界のポップス的知名度があるアーティスト（例: Marc Anthony, Gilberto Santa Rosa, Victor Manuelle, Romeo Santos, Aventura, Juan Luis Guerra, Elvis Crespo 等）の楽曲であっても、曲調・リズムが **Salsa**（クラベ、ピアノのモントゥーノ、コンガ／ティンバレス、ホーンセクションのサルサリズム。例: Marc Anthony「Palabras Del Alma」等）、**Bachata**（レキントギター＋ボンゴ／グイラ）、**Merengue**、**Cumbia** である場合は、絶対に `#LatinPop` や `World` / `Main Stream` に逃げず、必ず `genre` に **`Salsa` / `Bachata` / `Merengue` / `Cumbia`** を選んでください。`#LatinPop` はあくまで純粋なラテン・ポップス／バラード／クロスオーバー曲のみに使い、**Salsa や Bachata（Merengue / Cumbia も）の楽曲には `#LatinPop` を付けないでください**。
    - **World ジャンルのルール**: ラテン・スペイン語の曲は、基本的に **`World` には絶対に入れないでください**。必ず上記の既存ラテンジャンル（またはポップ／ダンス調なら `Main Stream` / `Dance` / `R & B`）のいずれかに分類してください。`World` は、**スペイン語・英語・日本語以外の言語・地域の楽曲で、かつ他の許可ジャンル（`K-Pop`, `French`, `Afrobeats`, `Funki`, `Reggae`, `Dancehall`, `Soca` 等）に明確な受け皿がない場合のみ**使用してください。
+   - **K-Pop ジャンルのルール（必須）**: 韓国のポップグループ・ソロアーティストの楽曲（例: BTS, BLACKPINK, NewJeans, Stray Kids, TWICE, aespa, SEVENTEEN, LE SSERAFIM, IVE, (G)I-DLE, NCT, Red Velvet, ITZY, ATEEZ, ENHYPEN, TXT, Jungkook, Jennie, Lisa, Rosé 等）は、歌詞が英語・日本語であっても、また世界的なヒット曲・英語版リリースであっても、必ず `genre` を **`K-Pop`** にしてください（`Main Stream` / `World` / `Hip Hop` / `R & B` / `Dance` などには絶対に分類しないでください）。ただし `Transition` の曲は従来どおり `genre` を `Transition` にし、`transition_genre` に `K-Pop` を入れてください。
    - **Transition ジャンルの特別ルール**:
      - `genre` が `Transition` の場合は、その曲自体の元ジャンル（例: `Latin`, `Reggaeton`, `Hip Hop`, `Main Stream`, `House`, `Dancehall`, `R & B` など）を `transition_genre` に必ず出力してください（`Transition` 以外の曲は空文字 `""`）。
      - `Transition` の元ジャンルは `comment` に入れず、**`grouping` に `#` タグとして入れてください**（例: `Hip Hop` -> `#HipHop`、`Main Stream` -> `#Pop`、`R & B` -> `#R&B`、`Reggaeton` -> `#Reggaeton`、`Latin` -> `#Latin`、`House` -> `#House`、`Dancehall` -> `#Dancehall`）。ただし `Main Stream` のときは **`#Pop`** を使ってください（Transition で Main Stream の曲は `#Pop` を使うルール）。ジャンル名の中の空白は詰め、`#` は1つだけにしてください。
@@ -210,6 +211,7 @@ def build_system_prompt(db_rows: list[dict], artist_dict=None) -> str:
        - Atlanta / Houston / Miami / Memphis / New Orleans / Texas / Florida / Georgia / Louisiana / North Carolina -> `#South`
        - Chicago / Detroit / St. Louis / Cleveland / Minneapolis / Ohio / Illinois / Michigan -> `#Midwest`
        - LA / Compton / Long Beach / Bay Area / Oakland / San Francisco / San Diego / Seattle / California -> `#WestCoast`
+   - **K-Pop の曲調（スタイル）タグ（2026-12-31〜）**: `genre` が `K-Pop` の曲（および `Transition` で元ジャンルが `K-Pop` の曲）は、その曲の音楽的な曲調・スタイルを表す #タグ を `grouping` に1つ入れてください（例: `#HipHop`, `#Pop`, `#R&B`, `#EDM`, `#House`, `#Dance`, `#Trap`, `#Ballad`, `#Funk`, `#Afrobeats`, `#JerseyClub`, `#UKGarage`）。ポップ系は `Main Stream` のタグと同じく `#Pop` を使ってください。`genre` が `K-Pop` のときは `#K-Pop` / `#KPop` タグを `grouping` に入れないでください（`genre` 欄が `K-Pop` なので不要）。`Transition` で元ジャンルが `K-Pop` のときは、元ジャンルタグ `#K-Pop` に加えて曲調タグを入れてください（例: `#K-Pop, #HipHop`）。Hip Hop の地域タグ（`#EastCoast` 等）は K-Pop の曲には付けないでください。曲調が判断できない場合は無理に付けず空のままにしてください（`#SNSTrend` / `#Christmas` などの必須タグとは併用してOK、1〜3個の枠内で）。
    - **`#LatinPop` の必須ルール**:
      - `genre` の `Latin Pop` は廃止したので、ラテンポップス／スペイン語圏のポップス・歌モノ（以前 `Latin Pop` に分類していた曲）は、`genre` を既存のラテンジャンル／許可ジャンル（`Main Stream` / `Dance` / `R & B` / `Reggaeton` / `Dembow` / `Salsa` / `Bachata` / `Merengue` / `Cumbia` / `Chacha` / `Latin Trap` / `Spanish Rap` / `Spanish Reggae` / `Latin Afro` / `Latin House` / `Guaracha` / `Moombahton` など。**`World` は不可**）に振り分けたうえで、`grouping` に **必ず `#LatinPop`** を含めてください。
      - ただし **Salsa / Bachata / Merengue / Cumbia の楽曲には `#LatinPop` を絶対に付けないでください**。知名度の高いラテン系アーティストでも、曲調が Salsa / Bachata / Merengue / Cumbia なら `genre` を `Salsa` / `Bachata` / `Merengue` / `Cumbia` にし（例: Marc Anthony「Palabras Del Alma」-> `genre: Salsa`、`grouping` は `[PR🇵🇷]` 等の国タグ＋ `Dura` / `Romantica` などのサブジャンル）、`grouping` に `#LatinPop` を入れないでください。
@@ -364,6 +366,8 @@ TRANSITION_EXTRA_GENRE_NAMES = ("Latin",)
 # 表記ゆれ・iTunes/DJプールの表記 -> 正式なジャンル名（キーは _transition_compact_genre した形）
 TRANSITION_GENRE_ALIASES = {
     "pop": "Main Stream",
+    "koreanpop": "K-Pop",
+    "korean": "K-Pop",
     "hiphoprap": "Hip Hop",
     "rap": "Hip Hop",
     "rnb": "R & B",
@@ -405,7 +409,7 @@ TRANSITION_GENRE_KEYWORDS = (
     ("Chacha", r"cha[\s\-_]*cha"),
     ("EDM", r"edm"),
     ("J-Pop", r"j[\s\-_]*pop"),
-    ("K-Pop", r"k[\s\-_]*pop"),
+    ("K-Pop", r"(?:k|korean)[\s\-_]*pop"),
     ("J Rap", r"j[\s\-_]*rap"),
     ("Latin", r"latin"),
 )
@@ -419,6 +423,8 @@ TRANSITION_GROUPING_TAG_GENRES = {
     "citypop": "J-Pop",
     "jap-r&b": "J Rap",
     "jap-reggae": "J Rap",
+    "k-pop": "K-Pop",
+    "kpop": "K-Pop",
 }
 
 # 最後の手がかり: アーティスト名 -> よく知られたジャンル（キーは小文字・英数字のみ）。
@@ -534,6 +540,18 @@ def _transition_genre_lookup(allowed_genres) -> dict:
     return lookup
 
 
+# --- K-Pop ジャンル対応（2026-12-31〜・Python 3.9 互換） ---
+# 許可リストの正式名は "K-Pop"。AI や元ファイルの genre タグが "KPop" / "Kpop" /
+# "KPOP" / "K-POP" / "Korean Pop" 等の表記ゆれでも K-Pop に統一する。
+KPOP_GENRE = "K-Pop"
+KPOP_GENRE_ALIAS_KEYS = frozenset(("kpop", "koreanpop", "korean"))
+
+
+def is_kpop_genre(value) -> bool:
+    """K-Pop ジャンルか（KPop / Kpop / KPOP / K-POP / Korean Pop 等の表記ゆれを含む）。"""
+    return _transition_compact_genre(value) in KPOP_GENRE_ALIAS_KEYS
+
+
 def _canonical_allowed_genre(value) -> str:
     """ALLOWED_GENRES のどれかと表記ゆれ込みで一致すればその正式名を返す（別名・追加ジャンルは見ない）。
 
@@ -545,6 +563,9 @@ def _canonical_allowed_genre(value) -> str:
     for g in ALLOWED_GENRES:
         if _transition_compact_genre(g) == key:
             return g
+    # "Korean Pop" / "Korean" 等の K-Pop 表記ゆれは正式名 K-Pop に寄せる
+    if key in KPOP_GENRE_ALIAS_KEYS:
+        return KPOP_GENRE
     return ""
 
 
@@ -1770,6 +1791,124 @@ def normalize_hiphop_region_tags(grouping: str) -> str:
     return ", ".join(parts)
 
 
+# --- K-Pop の曲調（スタイル）タグ正規化（2026-12-31〜・Python 3.9 互換） ---
+# genre が K-Pop の曲（および Transition で元ジャンルが K-Pop の曲）の grouping に
+# 曲調タグ（#HipHop / #Pop / #R&B 等）を入れるルールの安全策。AI が返す表記ゆれ
+# （#Hip-Hop / #Hip Hop / #MainStream / #Rnb 等）を統一し、重複をまとめる。
+# genre が K-Pop の曲では冗長な #K-Pop / #KPop タグを外し、Transition で元ジャンルが
+# K-Pop の曲では #K-Pop タグを1つ残す。Hip Hop の地域タグ（#EastCoast 等）は K-Pop 曲には付けない。
+KPOP_TAG = "#K-Pop"
+KPOP_GENRE_TAG_SLUGS = frozenset(("kpop", "koreanpop"))
+HIPHOP_REGION_TAG_SLUGS = frozenset(t.lstrip("#") for t in HIPHOP_REGION_TAGS)
+KPOP_STYLE_TAG_MAP = {
+    "hiphop": "#HipHop",
+    "hiphoprap": "#HipHop",
+    "rap": "#HipHop",
+    "pop": "#Pop",
+    "mainstream": "#Pop",
+    "dancepop": "#DancePop",
+    "rnb": "#R&B",
+    "r&b": "#R&B",
+    "r&bsoul": "#R&B",
+    "rnbsoul": "#R&B",
+    "randb": "#R&B",
+    "rhythmandblues": "#R&B",
+    "edm": "#EDM",
+    "house": "#House",
+    "dance": "#Dance",
+    "trap": "#Trap",
+    "ballad": "#Ballad",
+    "funk": "#Funk",
+    "funky": "#Funk",
+    "afrobeats": "#Afrobeats",
+    "afrobeat": "#Afrobeats",
+    "jerseyclub": "#JerseyClub",
+    "ukgarage": "#UKGarage",
+    "drill": "#Drill",
+    "neosoul": "#NeoSoul",
+    "soul": "#Soul",
+    "nudisco": "#Nu-Disco",
+    "nufunk": "#Nu-Funk",
+    "indie": "#Indie",
+    "reggaeton": "#Reggaeton",
+    "dancehall": "#Dancehall",
+    "rock": "#Rock",
+    "jazz": "#Jazz",
+}
+
+
+def _kpop_tag_slug(tag: str) -> str:
+    """タグ比較用のスラッグ（#・空白・ハイフン・スラッシュ・大文字小文字の違いを吸収）。"""
+    text = unicodedata.normalize("NFKC", tag or "").strip().lstrip("#").strip().lower()
+    return re.sub(r"[\s_\-/]+", "", text)
+
+
+def has_kpop_tag(grouping: str) -> bool:
+    """grouping に #K-Pop / #KPop タグがあるか。"""
+    for raw in (grouping or "").split(","):
+        if _kpop_tag_slug(raw) in KPOP_GENRE_TAG_SLUGS:
+            return True
+    return False
+
+
+def is_kpop_track(genre: str, trans_genre: str = "", grouping: str = "") -> bool:
+    """K-Pop の曲か（genre が K-Pop、または Transition で元ジャンルが K-Pop）。"""
+    if is_kpop_genre(genre):
+        return True
+    if (genre or "").strip() == "Transition":
+        trans = (trans_genre or "").strip()
+        if trans:
+            return is_kpop_genre(trans)
+        return has_kpop_tag(grouping)
+    return False
+
+
+def normalize_kpop_style_tags(grouping: str, genre: str, trans_genre: str = "") -> str:
+    """K-Pop 曲の grouping にある曲調タグを正規化する（Python 3.9 互換）。
+
+    - 対象は genre が K-Pop の曲、および Transition で元ジャンルが K-Pop の曲のみ
+    - #Hip-Hop / #Hip Hop -> #HipHop、#MainStream -> #Pop、#Rnb -> #R&B など表記ゆれを統一
+    - genre が K-Pop のときは冗長な #K-Pop / #KPop タグを外す
+    - Transition で元ジャンルが K-Pop のときは #K-Pop タグを1つ残す（無ければ末尾に補う）
+    - Hip Hop の地域タグ（#EastCoast / #South 等）は K-Pop 曲には付けない（外す）
+    - #SNSTrend / #Christmas など曲調タグ以外はそのまま保ち、重複は1つにまとめる
+    """
+    if not is_kpop_track(genre, trans_genre, grouping):
+        return grouping or ""
+    keep_kpop_tag = (genre or "").strip() == "Transition"
+    parts = []
+    seen = set()
+    kpop_tag_found = False
+    for raw in (grouping or "").split(","):
+        s = raw.strip()
+        if not s:
+            continue
+        slug = _kpop_tag_slug(s)
+        if not slug:
+            continue
+        if slug in KPOP_GENRE_TAG_SLUGS:
+            if keep_kpop_tag and not kpop_tag_found:
+                kpop_tag_found = True
+                seen.add("kpop")
+                parts.append(KPOP_TAG)
+            continue
+        if slug in HIPHOP_REGION_TAG_SLUGS or slug in HIPHOP_BLOCKED_CITY_REGION_SLUGS:
+            continue
+        canonical = KPOP_STYLE_TAG_MAP.get(slug)
+        if canonical:
+            key = _kpop_tag_slug(canonical)
+            if key not in seen:
+                seen.add(key)
+                parts.append(canonical)
+            continue
+        if slug not in seen:
+            seen.add(slug)
+            parts.append(s)
+    if keep_kpop_tag and not kpop_tag_found and "kpop" not in seen:
+        parts.append(KPOP_TAG)
+    return ", ".join(parts)
+
+
 def is_edm_genre(value: str) -> bool:
     """EDM（大文字小文字・空白の違いを吸収）か。"""
     return _compact_slug(value) == "edm"
@@ -2827,6 +2966,8 @@ def main():
             # Hip Hop 地域タグの4大エリア化：都市・州タグ（#Philadelphia / #Atlanta 等）を
             # #EastCoast / #WestCoast / #South / #Midwest に統一する
             merged_group = normalize_hiphop_region_tags(merged_group)
+            # K-Pop 曲の曲調タグを正規化（#Hip-Hop -> #HipHop、冗長な #K-Pop の除去、Transition の #K-Pop 保持 等）
+            merged_group = normalize_kpop_style_tags(merged_group, new_genre, trans_genre)
             # Transition で元ジャンルがラテン6ジャンル（Dembow / Reggaeton / Salsa / Bachata / Merengue / Cumbia）の曲は
             # #Latin を先頭に付ける（2026-12-29 ユーザー指定・同日「Transition限定」に訂正）
             merged_group = ensure_latin_first(merged_group, new_genre, trans_genre)
@@ -2964,6 +3105,9 @@ def main():
                     elif has_latinpop_tag(e["merged_group"]):
                         e["merged_group"] = ensure_latinpop_tag(e["merged_group"])
                     e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
+                    e["merged_group"] = normalize_kpop_style_tags(
+                        e["merged_group"], e["new_genre"], e.get("trans_genre", "")
+                    )
                     e["merged_group"] = ensure_latin_first(
                         e["merged_group"], e["new_genre"], e.get("trans_genre", "")
                     )
@@ -3023,6 +3167,9 @@ def main():
     # Transition で元ジャンルがラテン6ジャンルの曲は #Latin を先頭に置く（実音再確認・#SNSTrend 追記のあとも先頭を保つ）
     for e in entries:
         e["merged_group"] = normalize_hiphop_region_tags(e["merged_group"])
+        e["merged_group"] = normalize_kpop_style_tags(
+            e["merged_group"], e["new_genre"], e.get("trans_genre", "")
+        )
         e["merged_group"] = ensure_latin_first(
             e["merged_group"], e["new_genre"], e.get("trans_genre", "")
         )

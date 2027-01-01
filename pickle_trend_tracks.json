@@ -750,5 +750,41 @@
     "genre": "Latin Trap / Reggaeton",
     "category": "ラテン",
     "url": "https://open.spotify.com/track/5uEAwz0xd8qsvVmWs5O5nQ"
+  },
+  {
+    "id": "2027-01-01-pink-blush-remix",
+    "date": "2027-01-01",
+    "title": "Pink Blush (Remix) [feat. Megan Thee Stallion]",
+    "artist": "Dolly Babe, Megan Thee Stallion",
+    "genre": "Hip-Hop",
+    "category": "USヒップホップ",
+    "url": "https://open.spotify.com/track/2k1gcQWaB2FuVFqK46s4ob"
+  },
+  {
+    "id": "2027-01-01-jaiye",
+    "date": "2027-01-01",
+    "title": "Jaiye (feat. FOLA)",
+    "artist": "Olamide, FOLA",
+    "genre": "Afrobeats",
+    "category": "アフロビート",
+    "url": "https://open.spotify.com/track/44ymppaLcjHZmRDqlojZbL"
+  },
+  {
+    "id": "2027-01-01-sorry-batswadi-baka",
+    "date": "2027-01-01",
+    "title": "Sorry Batswadi Baka",
+    "artist": "DJ Maphorisa, Xduppy, Focalistic, Tyler ICU",
+    "genre": "Amapiano",
+    "category": "アフロビート",
+    "url": "https://open.spotify.com/track/177p3g9OvZAJrvrVShnHaT"
+  },
+  {
+    "id": "2027-01-01-es-de-tejas",
+    "date": "2027-01-01",
+    "title": "Es de Tejas",
+    "artist": "Fuerza Regida",
+    "genre": "Latin",
+    "category": "ラテン",
+    "url": "https://open.spotify.com/track/2hN5gZTJAPfPAXp1jLnE44"
   }
 ]
